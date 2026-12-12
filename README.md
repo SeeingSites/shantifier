@@ -126,7 +126,8 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
 
 - `SOURCE` is a YouTube URL (anything yt-dlp supports) or a local audio file.
 - Each stage caches its output in `shantifier-work/<name>/`, so changing the
-  style, mode or tempo re-runs only the fast stages. `--force` starts over.
+  style, mode or tempo re-runs only the fast stages. A different `--demucs-model` redoes the stems,
+  and a different `--whisper-model` or `--language` redoes the lyrics. `--force` starts over.
 - `--stems-dir` skips Demucs if you already have `vocals.wav` and
   `accompaniment.wav` (or Demucs-style `drums/bass/other.wav`).
 - `--lyrics-file` uses your own lyrics instead of transcribing: `.lrc` (timed
