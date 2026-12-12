@@ -216,8 +216,9 @@ cache), and for every line:
    which Kokoro keeps clearer than one long sound), glides between notes and a little vibrato on long ones;
 3. asks the model how loud it would say it, and lifts the held vowels so they
    don't fade;
-4. renders the shantyman once, roughened (soft clipping, breath noise that
-   follows the voice, a lifted 2-4 kHz edge, a little pitch waver;
+4. renders the shantyman once, roughened (soft clipping, a lifted 2-4 kHz
+   edge, a fast irregular flutter in loudness, a little breath noise and
+   pitch waver;
    `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
    with the harmony voices a diatonic third below, then spreads them across
    the stereo field.

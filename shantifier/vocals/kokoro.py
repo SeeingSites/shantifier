@@ -524,8 +524,9 @@ class KokoroCrewBackend(VocalBackend):
 
 
 def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarray:
-    """A shantyman's rasp: drive the voice into soft clipping, add breath
-    noise that follows its loudness, and lift the 2-4 kHz edge.
+    """A shantyman's rasp: drive the voice into soft clipping, lift the 2-4
+    kHz edge, add a fast irregular flutter in loudness (roughness) and a
+    little breath noise that follows the voice.
 
     Kokoro's voices are clean newsreader voices; a work-song lead is chesty
     and rough. ``amount`` 0..1 (0.4 by default via the ``grit`` option).
@@ -542,9 +543,14 @@ def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarra
     win = max(1, int(0.02 * sr))
     env = np.sqrt(np.convolve(x**2, np.ones(win) / win, mode="same"))
     breath = signal.sosfilt(signal.butter(2, [1500, 6000], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
-    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.3 * amount
+    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.15 * amount
     edge = signal.sosfilt(signal.butter(2, [2000, 4000], btype="band", fs=sr, output="sos"), sat)
-    y = (1 - 0.7 * amount) * x + 0.7 * amount * sat + breath + 0.6 * amount * edge
+    y = (1 - 0.7 * amount) * x + 0.7 * amount * sat + 0.6 * amount * edge
+    # Roughness: a fast, irregular flutter in loudness (25-60 Hz), which the
+    # ear hears as a gravelly voice rather than as hiss.
+    flutter = signal.sosfiltfilt(signal.butter(2, [25, 60], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+    flutter /= np.sqrt(np.mean(flutter**2)) + 1e-9
+    y = y * (1.0 + 0.35 * amount * np.clip(flutter, -2.5, 2.5)) + breath
     return (y * peak / (np.max(np.abs(y)) + 1e-9)).astype(np.float32)
 
 
