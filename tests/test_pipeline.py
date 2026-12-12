@@ -27,8 +27,8 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
     assert sr == 44100 and 30 < len(audio) / sr < 80
     assert 0.5 < abs(audio).max() <= 1.0
 
-    plan = json.loads((tmp_path / "work" / "stems" / "shanty.json").read_text())
-    analysis = json.loads((tmp_path / "work" / "stems" / "analysis.json").read_text())
+    plan = json.loads((tmp_path / "work" / demo_song.name / "shanty.json").read_text())
+    analysis = json.loads((tmp_path / "work" / demo_song.name / "analysis.json").read_text())
     assert abs(analysis["tempo"] - 112) < 3
     assert analysis["tonic"] == 0 and analysis["is_major"]  # C major
     assert plan["mode"] == "dorian" and plan["style"] == "6/8"
@@ -49,7 +49,7 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
 @needs_fluidsynth
 def test_stomp_style(demo_song, tmp_path):
     _run(demo_song, tmp_path, transform=TransformOptions(style="4/4", mode="aeolian", bpm=100))
-    plan = json.loads((tmp_path / "work" / "stems" / "shanty.json").read_text())
+    plan = json.loads((tmp_path / "work" / demo_song.name / "shanty.json").read_text())
     assert plan["bpm"] == 100 and plan["beats_per_bar"] == 4
     assert {n["pitch"] % 12 for n in plan["melody"]} & {8, 3}
 
@@ -58,8 +58,27 @@ def test_stomp_style(demo_song, tmp_path):
 @needs_rubberband
 def test_retime_backend_keeps_the_singer(demo_song, tmp_path):
     out = _run(demo_song, tmp_path, vocals="retime")
-    voc, sr = sf.read(tmp_path / "work" / "stems" / "vocals_shanty.wav")
-    band, _ = sf.read(tmp_path / "work" / "stems" / "band.wav")
+    voc, sr = sf.read(tmp_path / "work" / demo_song.name / "vocals_shanty.wav")
+    band, _ = sf.read(tmp_path / "work" / demo_song.name / "band.wav")
     assert abs(len(voc) - len(band)) / sr < 3.0
     assert abs(voc).max() > 0.05
     assert out.exists()
+
+
+@needs_fluidsynth
+def test_no_lyrics_still_finds_phrases(demo_song, tmp_path):
+    opts = PipelineOptions(
+        source=str(demo_song / "stems"),
+        stems_dir=demo_song / "stems",
+        no_lyrics=True,
+        output=tmp_path / "out.wav",
+        work_dir=tmp_path / "work",
+        mp3=False,
+    )
+    run_pipeline(opts)
+    plan = json.loads((tmp_path / "work" / demo_song.name / "shanty.json").read_text())
+    starts = [p["start_beat"] for p in plan["phrases"]]
+    # Eight two-bar lines, each starting on a bar line of the original.
+    assert len(starts) == 8
+    assert all(s % 4 == 0 for s in starts)
+    assert [p["role"] for p in plan["phrases"]] == ["call", "response"] * 4

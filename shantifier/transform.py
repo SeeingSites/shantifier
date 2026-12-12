@@ -271,18 +271,7 @@ def split_phrases(notes: list[ScoreNote], lines: list[LyricLine], step: float) -
         line_ids = [lines.index(timed[int(t)]) for t in texts]
         texts = [timed[int(t)].text for t in texts]
     else:
-        for nt in notes:
-            if not groups or nt.beat - (groups[-1][-1].beat + groups[-1][-1].length) >= 0.9:
-                groups.append([])
-            groups[-1].append(nt)
-        # Merge fragments shorter than 4 notes into their neighbour.
-        merged: list[list[ScoreNote]] = []
-        for g in groups:
-            if merged and (len(g) < 4 or len(merged[-1]) < 4):
-                merged[-1].extend(g)
-            else:
-                merged.append(g)
-        groups = merged
+        groups = segment_phrases(notes)
         texts = [""] * len(groups)
         line_ids = [None] * len(groups)
     phrases = []
@@ -297,6 +286,54 @@ def split_phrases(notes: list[ScoreNote], lines: list[LyricLine], step: float) -
     return phrases
 
 
+def segment_phrases(notes: list[ScoreNote], target: float = 8.0, max_len: float = 20.0) -> list[list[ScoreNote]]:
+    """Split a melody into phrases without lyrics.
+
+    A good break has a breath before it (a rest in the original singing), a
+    held note before it, and starts near a bar line. Phrases near two bars
+    of the original (8 beats) are preferred. Solved exactly by dynamic
+    programming over the possible break points.
+    """
+    n = len(notes)
+    if n == 0:
+        return []
+    # Typical original seconds per beat, to express gaps in beats.
+    spans = [(b.beat - a.beat, b.src_start - a.src_start) for a, b in zip(notes, notes[1:]) if b.beat > a.beat]
+    sec_per_beat = float(np.median([sec / bt for bt, sec in spans])) if spans else 0.5
+    strength = [0.0] * (n + 1)
+    for i in range(1, n):
+        prev, nxt = notes[i - 1], notes[i]
+        gap = max(0.0, nxt.src_start - prev.src_end) / max(1e-6, sec_per_beat)
+        held = min(2.0, (prev.src_end - prev.src_start) / max(1e-6, sec_per_beat))
+        to_bar = abs(nxt.beat / 2 - round(nxt.beat / 2))  # 0 on a 2-beat line
+        strength[i] = 1.5 * min(gap, 2.0) + 0.6 * held - 0.8 * to_bar
+    strength[n] = 3.0
+
+    def penalty(length: float) -> float:
+        if length < 2.5:
+            return 50.0
+        return 1.6 * abs(math.log2(length / target))
+
+    best = [math.inf] * (n + 1)
+    back = [0] * (n + 1)
+    best[0] = 0.0
+    for j in range(1, n + 1):
+        end_beat = notes[j - 1].beat + notes[j - 1].length
+        for i in range(j - 1, -1, -1):
+            length = end_beat - notes[i].beat
+            if length > max_len and i < j - 1:
+                break
+            c = best[i] + penalty(length) - strength[j]
+            if c < best[j]:
+                best[j], back[j] = c, i
+    cuts = []
+    j = n
+    while j > 0:
+        cuts.append((back[j], j))
+        j = back[j]
+    return [notes[a:b] for a, b in reversed(cuts)]
+
+
 def _dist(t: float, a: float, b: float) -> float:
     return 0.0 if a <= t <= b else min(abs(t - a), abs(t - b))
 
@@ -307,22 +344,9 @@ def assign_roles(phrases: list[Phrase], notes: list[ScoreNote], lines: list[Lyri
         for p, r in zip(phrases, line_roles(fake)):
             p.role = r
         return
-    # No lyrics: phrases whose melody repeats elsewhere are the hook.
-    sigs = []
-    for p in phrases:
-        ns = [n for n in notes if n.phrase == p.index]
-        sigs.append([b.pitch - a.pitch for a, b in zip(ns, ns[1:])])
-    from difflib import SequenceMatcher
-
-    roles = []
-    for i, s in enumerate(sigs):
-        rep = any(
-            len(s) >= 3 and SequenceMatcher(None, s, t).ratio() >= 0.8 for j, t in enumerate(sigs) if j != i
-        )
-        roles.append("response" if rep else "call")
-    frac = roles.count("response") / max(1, len(roles))
-    if frac == 0 or frac > 0.8:
-        roles = ["call" if i % 2 == 0 else "response" for i in range(len(phrases))]
+    # No lyrics: verses usually share their melody, so melodic repetition
+    # can't tell verse from chorus. Alternate shantyman and crew instead.
+    roles = ["call" if i % 2 == 0 else "response" for i in range(len(phrases))]
     for p, r in zip(phrases, roles):
         p.role = r
 

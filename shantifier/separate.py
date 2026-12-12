@@ -31,7 +31,14 @@ def separate(
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     log(f"Separating stems with Demucs '{model_name}' on {device} (CPU can take a few minutes)")
-    model = get_model(model_name)
+    try:
+        model = get_model(model_name)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Couldn't load the Demucs model '{model_name}' ({exc}). The first run downloads it "
+            "from dl.fbaipublicfiles.com; check your connection, or pass --stems-dir with your own "
+            "vocals.wav and accompaniment.wav."
+        ) from exc
     model.eval()
 
     audio, sr = read_audio(mix_wav, sr=model.samplerate)

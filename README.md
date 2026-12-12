@@ -46,7 +46,8 @@ How the song is changed, and what is kept:
   crew: accordion, a men's chorus "aah" and a harmony a third below, with claps
   and tambourine. Verse lines go to the shantyman, played by the fiddle. The
   lyric sheet adds short crew answers ("Heave ho, and away!") between verse
-  pairs.
+  pairs. Without lyrics, phrases are found from breaths, held notes and bar
+  lines, and alternate between shantyman and crew.
 - **Tempo.** Taken from the song and kept between 84 and 124 beats per minute
   so it stays a singable work-song pace; `--tempo` overrides it.
 

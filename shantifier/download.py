@@ -22,7 +22,9 @@ def slug_for(source: str) -> str:
         m = re.search(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{6,})", source)
         base = m.group(1) if m else re.sub(r"[^A-Za-z0-9]+", "-", source)[-40:]
     else:
-        base = Path(source).stem
+        path = Path(source)
+        # A stems folder is usually called "stems"; name the run after its parent.
+        base = path.parent.name if path.name in ("stems", "separated") and path.parent.name else path.stem
     base = re.sub(r"[^A-Za-z0-9_-]+", "-", base).strip("-")
     return base or "song"
 
