@@ -27,3 +27,15 @@ def demo_song(tmp_path_factory):
     out = tmp_path_factory.mktemp("demo")
     make_test_song.build(out, SOUNDFONT)
     return out
+
+
+@pytest.fixture(scope="session")
+def hard_song(tmp_path_factory):
+    """A human-ish singer: vibrato, slides, sharp tuning, tempo drift, stem bleed."""
+    if not (shutil.which("fluidsynth") and SOUNDFONT):
+        pytest.skip("needs fluidsynth and a GM soundfont")
+    import make_test_song
+
+    out = tmp_path_factory.mktemp("hard")
+    make_test_song.build(out, SOUNDFONT, hard=True)
+    return out

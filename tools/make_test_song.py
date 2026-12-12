@@ -20,7 +20,6 @@ are easy to hear.
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -77,8 +76,58 @@ def chord_pitches(root, q):
     return [root - 12, root, root + third, root + 7]
 
 
-def build(out_dir: Path, soundfont: str) -> None:
+def tempo_map(hard: bool):
+    """Seconds for a beat position; the hard version drifts like a live band."""
+    if not hard:
+        return lambda b: b * SPB
+
+    def f(b: float) -> float:
+        # +-3% tempo wander over ~24 beats, integrated.
+        return b * SPB + 0.03 * SPB * (24 / (2 * np.pi)) * (1 - np.cos(2 * np.pi * b / 24))
+
+    return f
+
+
+def sing(notes, sr: int, rng: np.random.Generator, total: float) -> np.ndarray:
+    """A crude but human-ish singer: vibrato, slides, drifting pitch, vowel formants."""
+    n = int(total * sr)
+    f0 = np.zeros(n)
+    amp = np.zeros(n)
+    for k, (t0, t1, p) in enumerate(notes):
+        a, b = int(t0 * sr), min(n, int(t1 * sr))
+        if b <= a:
+            continue
+        cents = rng.normal(0, 12) + 30  # singer sits ~30 cents sharp, wobbles per note
+        tt = np.arange(b - a) / sr
+        vib = np.where(tt > 0.18, 28 * np.sin(2 * np.pi * 5.6 * tt) * np.minimum(1, (tt - 0.18) / 0.2), 0)
+        f0[a:b] = 440 * 2 ** ((p - 69 + (cents + vib) / 100) / 12)
+        env = np.minimum(1, tt / 0.03) * np.minimum(1, (tt[::-1]) / 0.05)
+        amp[a:b] = env * (0.8 + 0.2 * rng.random())
+    # Slides: glide into each note from the previous pitch over 50 ms.
+    for (pa, pb) in zip(notes, notes[1:]):
+        gap = pb[0] - pa[1]
+        if 0 <= gap < 0.06:
+            a = int(pb[0] * sr)
+            g = int(0.05 * sr)
+            if a - g > 0 and f0[a - 1] > 0 and a + g < n and f0[a + g] > 0:
+                f0[a:a + g] = np.geomspace(f0[a - 1], f0[a + g], g)
+    phase = 2 * np.pi * np.cumsum(f0) / sr
+    out = np.zeros(n)
+    formants = [(730, 90), (1090, 110), (2440, 160)]  # "ah"
+    for h in range(1, 25):
+        fh = f0 * h
+        gain = sum(np.exp(-0.5 * ((fh - fc) / bw) ** 2) for fc, bw in formants) + 0.15 / h
+        out += np.where(fh < sr / 2, gain * np.sin(h * phase), 0)
+    out *= amp
+    out += rng.normal(0, 0.002, n) * (amp > 0)  # breath noise
+    return 0.5 * out / (np.abs(out).max() + 1e-9)
+
+
+def build(out_dir: Path, soundfont: str, hard: bool = False, seed: int = 3) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    T = tempo_map(hard)
+    sung = []
     (out_dir / "stems").mkdir(exist_ok=True)
     voc = pretty_midi.PrettyMIDI(initial_tempo=BPM)
     acc = pretty_midi.PrettyMIDI(initial_tempo=BPM)
@@ -89,24 +138,30 @@ def build(out_dir: Path, soundfont: str) -> None:
     lrc = []
     for li, ln in enumerate(SONG):
         base = INTRO_BEATS + li * 8
-        lrc.append(((base - 0.05) * SPB, LINE_TEXT[li]))
+        lrc.append((T(base - 0.05), LINE_TEXT[li]))
         for (b, length, p), _word in ln:
-            singer.notes.append(pretty_midi.Note(96, p, (base + b) * SPB, (base + b + length) * SPB))
+            jit = rng.normal(0, 0.025) if hard else 0.0
+            t0, t1 = T(base + b) + jit, T(base + b + length) + jit
+            if hard and length < 0.5:
+                t1 = T(base + b + 0.5) + jit - 0.01  # sung legato
+            singer.notes.append(pretty_midi.Note(96, p, t0, t1))
+            sung.append((t0, t1, p))
         for bar, (root, q) in enumerate(CHORDS[li % 4]):
             b0 = base + bar * 4
             for beat in range(4):
                 for p in chord_pitches(root, q)[1:]:
-                    piano.notes.append(pretty_midi.Note(62, p - 12, (b0 + beat) * SPB, (b0 + beat + 0.9) * SPB))
-                bass.notes.append(pretty_midi.Note(90, root - 24, (b0 + beat) * SPB, (b0 + beat + 0.9) * SPB))
+                    piano.notes.append(pretty_midi.Note(62, p - 12, T(b0 + beat), T(b0 + beat + 0.9)))
+                bass.notes.append(pretty_midi.Note(90, root - 24, T(b0 + beat), T(b0 + beat + 0.9)))
     total_beats = INTRO_BEATS + len(SONG) * 8 + 2
     for beat in range(int(total_beats) - 2):
-        t = beat * SPB
+        t = T(beat)
         drums.notes.append(pretty_midi.Note(100 if beat % 2 == 0 else 70, 36 if beat % 2 == 0 else 38, t, t + 0.1))
         for h in (0, 0.5):
-            drums.notes.append(pretty_midi.Note(60, 42, t + h * SPB, t + h * SPB + 0.05))
+            drums.notes.append(pretty_midi.Note(60, 42, T(beat + h), T(beat + h) + 0.05))
     voc.instruments.append(singer)
     acc.instruments += [piano, bass, drums]
-    for name, pm, reverb in (("vocals", voc, "0"), ("accompaniment", acc, "1")):
+    renders = (("accompaniment", acc, "1"),) if hard else (("vocals", voc, "0"), ("accompaniment", acc, "1"))
+    for name, pm, reverb in renders:
         mid = out_dir / f"{name}.mid"
         pm.write(str(mid))
         subprocess.run(
@@ -115,8 +170,14 @@ def build(out_dir: Path, soundfont: str) -> None:
             check=True,
         )
         mid.unlink()
-    v, sr = sf.read(out_dir / "stems" / "vocals.wav", always_2d=True)
-    a, _ = sf.read(out_dir / "stems" / "accompaniment.wav", always_2d=True)
+    a, sr = sf.read(out_dir / "stems" / "accompaniment.wav", always_2d=True)
+    if hard:
+        v = sing(sung, sr, rng, len(a) / sr)[:, None].repeat(2, axis=1)
+        # Imperfect separation: a little band bleeds into the vocal stem.
+        bleed = a[: len(v)] * 10 ** (-22 / 20)
+        sf.write(out_dir / "stems" / "vocals.wav", v + np.pad(bleed, ((0, len(v) - len(bleed)), (0, 0))), sr)
+    else:
+        v, _ = sf.read(out_dir / "stems" / "vocals.wav", always_2d=True)
     n = max(len(v), len(a))
     mixd = np.zeros((n, 2))
     mixd[: len(v)] += v
@@ -126,10 +187,20 @@ def build(out_dir: Path, soundfont: str) -> None:
     with open(out_dir / "lyrics.lrc", "w") as f:
         for t, text in lrc:
             f.write(f"[{int(t // 60):02d}:{t % 60:05.2f}]{text}\n")
+    with open(out_dir / "truth.json", "w") as f:
+        import json
+
+        json.dump({"notes": sung, "tonic": 0, "major": True, "bpm": BPM, "intro_beats": INTRO_BEATS}, f)
     print(f"Wrote test song to {out_dir}")
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "demo")
-    sf2 = sys.argv[2] if len(sys.argv) > 2 else "/usr/share/sounds/sf2/FluidR3_GM.sf2"
-    build(out, sf2)
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("out", nargs="?", default="demo")
+    ap.add_argument("--soundfont", default="/usr/share/sounds/sf2/FluidR3_GM.sf2")
+    ap.add_argument("--hard", action="store_true", help="human-ish singer (vibrato, slides, drift), wandering tempo, stem bleed")
+    ap.add_argument("--seed", type=int, default=3)
+    a = ap.parse_args()
+    build(Path(a.out), a.soundfont, hard=a.hard, seed=a.seed)

@@ -82,3 +82,25 @@ def test_no_lyrics_still_finds_phrases(demo_song, tmp_path):
     assert len(starts) == 8
     assert all(s % 4 == 0 for s in starts)
     assert [p["role"] for p in plan["phrases"]] == ["call", "response"] * 4
+
+
+@needs_fluidsynth
+def test_melody_survives_a_human_singer(hard_song, tmp_path):
+    """Vibrato and slides must not split notes; repeated notes must not merge."""
+    from shantifier.analysis import analyse
+
+    truth = json.loads((hard_song / "truth.json").read_text())["notes"]
+    an = analyse(hard_song / "stems" / "vocals.wav", hard_song / "stems" / "accompaniment.wav")
+    used, hits, right_pitch = set(), 0, 0
+    for t0, _t1, pitch in truth:
+        cands = [i for i, n in enumerate(an.notes) if abs(n.start - t0) < 0.08 and i not in used]
+        if cands:
+            i = min(cands, key=lambda i: abs(an.notes[i].start - t0))
+            used.add(i)
+            hits += 1
+            right_pitch += an.notes[i].pitch == pitch
+    assert hits / len(an.notes) >= 0.93  # precision
+    assert hits / len(truth) >= 0.93  # recall
+    assert right_pitch == hits
+    assert an.tonic == 0 and an.is_major
+    assert 0.2 < an.tuning < 0.45  # the singer sits ~30 cents sharp

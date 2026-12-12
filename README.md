@@ -176,6 +176,10 @@ shantify --stems-dir demo/stems --lyrics-file demo/lyrics.lrc -o demo/shanty.wav
 shantify --stems-dir demo/stems --lyrics-file demo/lyrics.lrc --vocals retime -o demo/shanty-retime.wav
 ```
 
+`--hard` makes the test singer more human (vibrato, slides, a sharp tuning,
+a drifting tempo and some band bleed in the vocal stem); the tests check the
+melody still comes through note for note.
+
 ## Tests
 
 ```bash

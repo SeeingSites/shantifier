@@ -182,11 +182,28 @@ def extract_melody(voc: np.ndarray) -> tuple[list[Note], float]:
     onset_frames = set(
         librosa.onset.onset_detect(y=voc, sr=SR, hop_length=HOP, backtrack=True, units="frames").tolist()
     )
-    return segment_notes(midi, onset_frames, HOP / SR), tuning
+    return segment_notes(midi, onset_frames, HOP / SR, rms), tuning
 
 
-def segment_notes(midi: np.ndarray, onset_frames: set[int], frame_dur: float) -> list[Note]:
-    """Turn a frame-wise pitch curve (NaN = unvoiced) into discrete notes."""
+def segment_notes(
+    midi: np.ndarray, onset_frames: set[int], frame_dur: float, rms: np.ndarray | None = None
+) -> list[Note]:
+    """Turn a frame-wise pitch curve (NaN = unvoiced) into discrete notes.
+
+    A note ends where the pitch moves to a new semitone and stays there, or
+    where the singer re-articulates the same pitch (an onset with a clear
+    dip in loudness - vibrato and vowel changes don't count).
+    """
+    if rms is None:
+        rms = np.ones(len(midi))
+
+    def rearticulated(i: int, j: int) -> bool:
+        a, b = max(i, j - 5), min(len(rms), j + 2)
+        dip = rms[a:b].min()
+        before = np.median(rms[i:j]) if j > i else dip
+        after = np.median(rms[j : min(len(rms), j + 10)])
+        return dip < 0.8 * min(before, after)
+
     voiced = ~np.isnan(midi)
     filled = np.where(voiced, midi, 0.0)
     # Median smoothing removes vibrato wobble and pitch-tracker blips.
@@ -203,7 +220,7 @@ def segment_notes(midi: np.ndarray, onset_frames: set[int], frame_dur: float) ->
         j = i + 1
         while j < n and rounded[j] >= 0:
             # Split on a pitch change that holds, or on a vocal onset.
-            if j in onset_frames and j - i >= min_frames:
+            if j in onset_frames and j - i >= min_frames and rearticulated(i, j):
                 break
             if rounded[j] != rounded[i]:
                 k = j
@@ -226,8 +243,9 @@ def segment_notes(midi: np.ndarray, onset_frames: set[int], frame_dur: float) ->
     merged: list[Note] = []
     for nt in notes:
         if merged and nt.pitch == merged[-1].pitch and nt.start - merged[-1].end < 0.04:
+            prev_i = int(round(merged[-1].start / frame_dur))
             start_frame = int(round(nt.start / frame_dur))
-            if start_frame not in onset_frames:
+            if not rearticulated(prev_i, start_frame):
                 merged[-1].end = nt.end
                 continue
         merged.append(nt)
