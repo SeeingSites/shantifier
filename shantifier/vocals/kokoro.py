@@ -275,11 +275,12 @@ class KokoroSinger:
         audio = np.asarray(self._run(ids, style, durs, f0, energy)[0]).reshape(-1)
         return audio.astype(np.float32), start + singer.delay
 
-    max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "0"))
+    max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "12"))
 
     def _split_long(self, tokens, durs):
-        """Kokoro fades out a single phoneme held much longer than speech ever
-        holds one, so a long vowel is sung as a run of the same vowel."""
+        """Kokoro blurs a single phoneme held much longer than speech ever
+        holds one (words get harder to make out), so a vowel longer than 0.3 s
+        is sung as a run of the same vowel."""
         if self.max_hold <= 0:
             return tokens, durs
         out_t, out_d = [], []

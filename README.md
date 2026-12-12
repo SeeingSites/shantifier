@@ -212,7 +212,8 @@ cache), and for every line:
 1. turns each word into phonemes with espeak-ng and splits them into
    syllables;
 2. lays the syllables on the tune: consonants just before the beat, the vowel
-   held for the note as one sound (not re-sung), glides between notes and a little vibrato on long ones;
+   held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
+   which Kokoro keeps clearer than one long sound), glides between notes and a little vibrato on long ones;
 3. asks the model how loud it would say it, and lifts the held vowels so they
    don't fade;
 4. renders the shantyman once, roughened (soft clipping, breath noise that
