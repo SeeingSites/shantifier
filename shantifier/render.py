@@ -64,12 +64,15 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
 
 
 # Mix balance (see mix()): the voices against the band's level, how far the
-# band dips while someone sings, how much of the band's voice range (0.9-3.5
-# kHz) steps aside for the words, and the stomps and bodhran against the band.
+# whole band dips while someone sings, how much of the band's (and the
+# percussion's) voice range, 0.9-3.5 kHz, steps aside for the words, and the
+# stomps and bodhran against the band. Measured on the test songs: clearing
+# only the voice range keeps the words as clear as dipping the whole band,
+# and keeps the bass, bodhran and stomps (the 6/8 lilt) at full level.
 VOCAL_LEVEL = 1.6
-DUCK = 0.3
-CARVE = 0.85
-PERC_LEVEL = 0.5
+DUCK = 0.0
+CARVE = 0.9
+PERC_LEVEL = 1.0
 
 
 def mix(
@@ -111,15 +114,17 @@ def mix(
         voc = np.tanh(voc * (1.3 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.3)
         g = (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
         voc = voc * g
-        # Let the band step back (up to about 3 dB) while someone sings, so the words carry.
+        # While someone sings, the band steps out of the voice's way.
         env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
         env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
-        # ...and mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
+        # Mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
         from scipy import signal
 
         sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
         presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
         dry = (dry - CARVE * env[:, None] * presence) * (1.0 - DUCK * env)[:, None] + voc
+        if perc is not None:  # the claps and bodhran tips step out of the words' way too
+            perc = perc - CARVE * env[:, None] * signal.sosfiltfilt(sos, perc, axis=0)
         wet_send = wet_send + voc * 0.22
     if perc is not None:
         dry = dry + perc  # the stomps and bodhran keep their level under the voices
