@@ -230,16 +230,26 @@ def assign_words(notes: list[ScoreNote], lines: list[LyricLine], phrases: list[P
     """Put a lyric word (or "" for a held syllable) on each melody note."""
     timed_words = [w for ln in lines if not ln.estimated for w in ln.words]
     if timed_words:
-        wi = 0
-        last_word = None
+        wi = 0  # first word not yet sung
+        last = -1  # index of the word on the previous note
         for nt in notes:
-            mid = 0.5 * (nt.src_start + nt.src_end)
-            while wi < len(timed_words) and timed_words[wi].end < nt.src_start - 0.05:
-                wi += 1
-            if wi < len(timed_words) and timed_words[wi].start - 0.15 <= mid <= timed_words[wi].end + 0.15:
-                w = timed_words[wi]
-                nt.word = "" if w is last_word else w.text
-                last_word = w
+            best, best_ov = -1, 0.0
+            j = max(0, last)
+            while j < len(timed_words) and timed_words[j].start <= nt.src_end + 0.1:
+                w = timed_words[j]
+                ov = min(nt.src_end, w.end + 0.1) - max(nt.src_start, w.start - 0.1)
+                if ov > best_ov:
+                    best, best_ov = j, ov
+                j += 1
+            if best < 0:
+                continue
+            if best == last:
+                nt.word = ""  # held syllable
+            else:
+                # Words too quick to get a note of their own ride on this one.
+                nt.word = " ".join(w.text for w in timed_words[max(wi, last + 1) : best + 1])
+                wi = best + 1
+            last = best
     # Lines whose word times are guesses: spread the words over that phrase's notes.
     for ph in phrases:
         if ph.line is None or not (0 <= ph.line < len(lines)) or not lines[ph.line].estimated:

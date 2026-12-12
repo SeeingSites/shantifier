@@ -48,6 +48,8 @@ How the song is changed, and what is kept:
   lyric sheet adds short crew answers ("Heave ho, and away!") between verse
   pairs. Without lyrics, phrases are found from breaths, held notes and bar
   lines, and alternate between shantyman and crew.
+- **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
+  one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
 - **Tempo.** Taken from the song and kept between 84 and 124 beats per minute
   so it stays a singable work-song pace; `--tempo` overrides it.
 
@@ -111,8 +113,9 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   style, mode or tempo re-runs only the fast stages. `--force` starts over.
 - `--stems-dir` skips Demucs if you already have `vocals.wav` and
   `accompaniment.wav` (or Demucs-style `drums/bass/other.wav`).
-- `--lyrics-file` uses your own lyrics (`.lrc` with timings is best) instead of
-  transcribing. If Whisper is unavailable the shanty is still made, without
+- `--lyrics-file` uses your own lyrics instead of transcribing: `.lrc` (timed
+  lines), `.txt` (untimed lines), or `.json` in the format the transcription
+  step caches as `lyrics.json` (timed words). If Whisper is unavailable the shanty is still made, without
   lyrics.
 - The work folder keeps everything in between: `stems/`, `analysis.json`,
   `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`.
@@ -167,8 +170,9 @@ this repository or in a command template you commit.
 ## Try it without YouTube
 
 `tools/make_test_song.py` writes a short, original test song (made up for this
-repo: C major, 112 BPM, a repeating chorus) with separate stems and timed
-lyrics, so you can hear the transformation without downloading anything:
+repo: C major, 112 BPM, a repeating chorus) with separate stems, line-timed
+lyrics (`lyrics.lrc`) and word-timed lyrics (`words.json`, the same format as
+a transcription), so you can hear the transformation without downloading anything:
 
 ```bash
 python tools/make_test_song.py demo
@@ -176,7 +180,8 @@ shantify --stems-dir demo/stems --lyrics-file demo/lyrics.lrc -o demo/shanty.wav
 shantify --stems-dir demo/stems --lyrics-file demo/lyrics.lrc --vocals retime -o demo/shanty-retime.wav
 ```
 
-`--hard` makes the test singer more human (vibrato, slides, a sharp tuning,
+Other variants: `--minor --transpose 9` (A minor), `--meter 3` (waltz time),
+`--pickup`, `--bpm 70`. `--hard` makes the test singer more human (vibrato, slides, a sharp tuning,
 a drifting tempo and some band bleed in the vocal stem); the tests check the
 melody still comes through note for note.
 

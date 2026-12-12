@@ -162,8 +162,12 @@ def build_midi(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint
             drums.notes.append(pretty_midi.Note(vel(120), KICK, t(bar_start), t(bar_start + 0.2)))
             drums.notes.append(pretty_midi.Note(vel(110), CLAP, t(bar_start), t(bar_start + 0.2)))
 
-    for inst in (fiddle, squeeze_lead, crew, crew_harm, chords, bass, drums):
+    # Channel volume (CC7): the tune on top, bass and squeezebox underneath.
+    # FluidSynth scales roughly by (cc/127)^2, so 90 is about -6 dB.
+    levels = {fiddle: 127, squeeze_lead: 112, crew: 120, crew_harm: 98, chords: 96, bass: 90, drums: 112}
+    for inst, level in levels.items():
         if inst.notes:
+            inst.control_changes.append(pretty_midi.ControlChange(7, level, 0.0))
             pm.instruments.append(inst)
     return pm
 

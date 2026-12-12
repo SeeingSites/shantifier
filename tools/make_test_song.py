@@ -135,6 +135,29 @@ def waltz(ln):
     return [(n, "") for n in bar1 + bar2]
 
 
+def _join_syllables(syl):
+    words, cur = [], None
+    for text, t0, t1 in syl:
+        piece = text.rstrip("-")
+        if cur is None:
+            cur = {"text": piece, "start": t0, "end": t1}
+        else:
+            cur["text"] += piece
+            cur["end"] = t1
+        if not text.endswith("-"):
+            words.append(cur)
+            cur = None
+    if cur:
+        words.append(cur)
+    return {
+        "text": " ".join(w["text"] for w in words),
+        "start": words[0]["start"] if words else 0.0,
+        "end": words[-1]["end"] if words else 0.0,
+        "words": words,
+        "estimated": False,
+    }
+
+
 def build(
     out_dir: Path,
     soundfont: str,
@@ -160,6 +183,7 @@ def build(
     song = [waltz(ln) for ln in SONG] if meter == 3 else SONG
     line_beats = 2 * meter
     sung = []
+    timed_lines = []
     (out_dir / "stems").mkdir(exist_ok=True)
     voc = pretty_midi.PrettyMIDI(initial_tempo=bpm)
     acc = pretty_midi.PrettyMIDI(initial_tempo=bpm)
@@ -179,7 +203,8 @@ def build(
             notes[-1] = ((b, length * 0.6, p), w)
             if li % 4 == 0:
                 notes.insert(0, ((-0.5, 0.42, G), "Oh"))
-        for (b, length, p), _word in notes:
+        syl = []
+        for (b, length, p), word in notes:
             p = pm_(p)
             jit = rng.normal(0, 0.025) if hard else 0.0
             t0, t1 = T(base + b) + jit, T(base + b + length) + jit
@@ -187,6 +212,9 @@ def build(
                 t1 = T(base + b + 0.5) + jit - 0.01  # sung legato
             singer.notes.append(pretty_midi.Note(96, p, t0, t1))
             sung.append((t0, t1, p))
+            if word:
+                syl.append((word, t0, t1))
+        timed_lines.append(_join_syllables(syl))
         for bar, (root, q) in enumerate(CHORDS[li % 4]):
             b0 = base + bar * meter
             for beat in range(meter):
@@ -236,6 +264,11 @@ def build(
     with open(out_dir / "lyrics.lrc", "w") as f:
         for t, text in lrc:
             f.write(f"[{int(t // 60):02d}:{t % 60:05.2f}]{text}\n")
+    # Word-timed lyrics, like a transcription would give (syllables joined into words).
+    with open(out_dir / "words.json", "w") as f:
+        import json
+
+        json.dump(timed_lines, f, indent=1)
     with open(out_dir / "truth.json", "w") as f:
         import json
 

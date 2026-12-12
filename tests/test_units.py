@@ -66,3 +66,75 @@ def test_source_helpers():
     assert slug_for("https://www.youtube.com/watch?v=abcdefghijk&t=3") == "abcdefghijk"
     assert slug_for("https://youtu.be/abcdefghijk") == "abcdefghijk"
     assert slug_for("/tmp/My Song.mp3") == "My-Song"
+
+
+def test_whisper_output_is_parsed_and_long_segments_split(monkeypatch, tmp_path):
+    """Exercise our side of faster-whisper without downloading a model."""
+    import sys
+    import types
+
+    from shantifier import lyrics
+
+    W = types.SimpleNamespace
+
+    def words(text, t0, step):
+        return [W(word=" " + w, start=t0 + i * step, end=t0 + i * step + step * 0.8) for i, w in enumerate(text.split())]
+
+    long_words = words("we sail at dawn and the wind is high", 0.0, 0.3) + words(
+        "and the girls all wave goodbye", 3.2, 0.3
+    )
+    segs = [W(text=" we sail at dawn and the wind is high and the girls all wave goodbye", start=0.0, end=5.0, words=long_words)]
+
+    class FakeModel:
+        def __init__(self, *a, **k):
+            pass
+
+        def transcribe(self, path, **kw):
+            assert kw["word_timestamps"] is True
+            return iter(segs), W(language="en")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeModel))
+    lines = lyrics.transcribe(tmp_path / "v.wav")
+    assert [ln.text for ln in lines] == ["we sail at dawn and the wind is high", "and the girls all wave goodbye"]
+    assert not lines[0].estimated and lines[1].words[0].start == 3.2
+
+
+def test_timed_words_land_on_their_notes():
+    from shantifier.transform import assign_words, split_phrases
+    from shantifier.types import ScoreNote, Word
+
+    notes = [ScoreNote(beat=i / 3, length=1 / 3, pitch=60, velocity=90, phrase=0, src_start=i * 0.3, src_end=i * 0.3 + 0.25) for i in range(5)]
+    line = LyricLine("hey ho away", 0.0, 1.5, [Word("hey", 0.0, 0.25), Word("ho", 0.3, 0.85), Word("away", 0.9, 1.45)])
+    phrases = split_phrases(notes, [line], 1 / 3)
+    assign_words(notes, [line], phrases)
+    assert [n.word for n in notes] == ["hey", "ho", "", "away", ""]
+
+
+def test_youtube_download_uses_yt_dlp(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from shantifier import download
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            assert self.opts["noplaylist"] and self.opts["format"].startswith("bestaudio")
+            (tmp_path / "download.webm").write_bytes(b"x")
+            return {"title": "Some Song", "ext": "webm"}
+
+        def prepare_filename(self, info):
+            return str(tmp_path / "download.webm")
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=FakeYDL))
+    path = download._download("https://www.youtube.com/watch?v=abcdefghijk", tmp_path)
+    assert path.name == "download.webm"
+    assert (tmp_path / "title.txt").read_text().strip() == "Some Song"

@@ -107,10 +107,10 @@ def test_melody_survives_a_human_singer(hard_song, tmp_path):
 
 
 def _plan(song, tmp_path, **kw):
+    kw.setdefault("lyrics_file", song / "lyrics.lrc")
     opts = PipelineOptions(
         source=str(song / "stems"),
         stems_dir=song / "stems",
-        lyrics_file=song / "lyrics.lrc",
         output=tmp_path / "out.wav",
         work_dir=tmp_path / "work",
         mp3=False,
@@ -147,3 +147,15 @@ def test_waltz_regroups_into_six_eight(make_song, tmp_path):
     assert all(s % 2 == 0 for s in starts)
     assert all(b - a == 4 for a, b in zip(starts, starts[1:]))
     assert 84 <= plan["bpm"] <= 90  # three quarter beats per two shanty beats, kept singable
+
+
+@needs_fluidsynth
+def test_word_timed_lyrics_follow_the_tune(demo_song, tmp_path):
+    words = json.loads((demo_song / "words.json").read_text())
+    plan, _ = _plan(demo_song, tmp_path / "w", lyrics_file=demo_song / "words.json")
+    sung = [n["word"] for n in plan["melody"] if n["word"]]
+    expected = [w["text"] for line in words for w in line["words"]]
+    # Nearly every word lands on a note, in order.
+    from difflib import SequenceMatcher
+
+    assert SequenceMatcher(None, sung, expected).ratio() > 0.9
