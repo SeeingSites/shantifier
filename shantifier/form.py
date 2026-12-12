@@ -12,7 +12,7 @@ rebuilds the timeline the way a shanty is sung:
 * No syllable is held longer than a bar; a held note becomes note plus rest.
   Words the singer rushed get at least an eighth note per syllable.
 * After each shantyman line that is not followed by the crew, the crew
-  answers with a short refrain ("Way, hey, haul away!"), so the song trades
+  answers with a short refrain ("Heave ho, and away!"), so the song trades
   call and response the whole way through.
 * The hook is sung to the same tune and chords every time it comes back.
 * Chords are re-picked from the mode two bars at a time, so they move at a
@@ -34,9 +34,11 @@ from .transform import MODE_CHORDS, chord_set, count_syllables, voice_chord
 from .types import Phrase, ScoreNote, Shanty
 
 # Crew answers in the spirit of work songs: generic calls ("haul away",
-# "heave ho"), not lines from any particular shanty. Five syllables each, so
-# they share one tune.
-CREW_TAGS = ["Way, hey, haul away!", "Heave ho, and away!", "Way, hey, roll and go!", "Haul, boys, and away!"]
+# "heave ho"), not lines from any particular shanty. Five syllables each,
+# stressed STRONG STRONG STRONG weak STRONG, so they share one tune. ("Way,
+# hey" is the classic, but the voice can't make "way" and "hey" carry over a
+# band: a speech recognizer hears other words. These come through.)
+CREW_TAGS = ["Heave ho, and away!", "Haul, boys, and away!", "Roll, boys, roll and go!", "Pull, boys, pull away!"]
 
 # (beat, length, scale degree index) per syllable, per style. Degree index:
 # 0 = tonic, 2 = third, 4 = fifth, 1 = second (of the mode's scale).

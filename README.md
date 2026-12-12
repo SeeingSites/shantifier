@@ -65,7 +65,7 @@ How the song is changed, and what is kept:
   eighth note per syllable. Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time. After each
   shantyman line (unless the chorus comes next) the crew answers with a short refrain
-  ("Way, hey, haul away!", "Heave ho, and away!"), and the song ends on one.
+  ("Heave ho, and away!", "Haul, boys, and away!"), and the song ends on one.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)

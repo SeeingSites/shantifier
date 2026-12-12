@@ -54,7 +54,7 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
         assert b0 >= a1 - 1e-6
     sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
     assert "CREW:      Oh we'll keep on driving" in sheet
-    assert "CREW:      Way, hey, haul away!" in sheet
+    assert "CREW:      Heave ho, and away!" in sheet
 
 
 @needs_fluidsynth
