@@ -77,11 +77,15 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     else:
         stems_dir = work / "stems"
         cached = {"vocals": stems_dir / "vocals.wav", "accompaniment": stems_dir / "accompaniment.wav"}
-        if not force and all(p.exists() for p in cached.values()):
+        stems_key = work / "stems.key"
+        skey = json.dumps({"demucs_model": opts.demucs_model})
+        if not force and not _stage_changed(stems_key, skey) and all(p.exists() for p in cached.values()):
             log("Using cached stems")
             stems = cached
         else:
             stems = separate(src_wav, stems_dir, opts.demucs_model)
+            stems_key.write_text(skey)
+            force = True  # new stems: analysis and lyrics follow them
 
     # 3. Analysis
     an_path = work / "analysis.json"
@@ -185,7 +189,9 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
     if opts.lyrics_file:
         return read_lyrics_file(Path(opts.lyrics_file), duration)
     cache = work / "lyrics.json"
-    if not force and cache.exists():
+    key_file = work / "lyrics.key"
+    key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language})
+    if not force and cache.exists() and not _stage_changed(key_file, key):
         log("Using cached lyrics")
         return read_lyrics_file(cache, duration)
     try:
@@ -194,7 +200,13 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
         log(f"Lyrics transcription skipped: {exc}")
         return []
     cache.write_text(json.dumps(lines_to_json(lines), indent=1))
+    key_file.write_text(key)
     return lines
+
+
+def _stage_changed(key_file: Path, key: str) -> bool:
+    """True when a cached stage was made with other settings, or with none recorded."""
+    return not key_file.exists() or key_file.read_text() != key
 
 
 def _roles_for_lines(lines: list[LyricLine], shanty) -> list[str]:

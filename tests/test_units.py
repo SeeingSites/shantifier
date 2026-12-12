@@ -138,3 +138,28 @@ def test_youtube_download_uses_yt_dlp(monkeypatch, tmp_path):
     path = download._download("https://www.youtube.com/watch?v=abcdefghijk", tmp_path)
     assert path.name == "download.webm"
     assert (tmp_path / "title.txt").read_text().strip() == "Some Song"
+
+
+def test_lyrics_cache_follows_whisper_settings(monkeypatch, tmp_path):
+    """A different Whisper model or language transcribes again instead of reusing old lyrics."""
+    from shantifier import pipeline
+
+    calls = []
+
+    def fake_transcribe(path, model, language):
+        calls.append((model, language))
+        return [LyricLine("haul away", 0.0, 1.0)]
+
+    monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+
+    def lyrics(**kw):
+        opts = pipeline.PipelineOptions(source="x", **kw)
+        return pipeline._lyrics(opts, tmp_path, tmp_path / "vocals.wav", 10.0, False)
+
+    assert [ln.text for ln in lyrics()] == ["haul away"]
+    lyrics()
+    assert calls == [("small", None)]
+    lyrics(whisper_model="medium")
+    lyrics(whisper_model="medium", language="en")
+    lyrics(whisper_model="medium", language="en")
+    assert calls == [("small", None), ("medium", None), ("medium", "en")]
