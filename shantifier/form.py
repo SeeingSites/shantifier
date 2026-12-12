@@ -183,16 +183,26 @@ def _span(notes: list[ScoreNote]) -> float:
     return max(n.beat + n.length for n in notes) - min(n.beat for n in notes)
 
 
+_LINKS = set(
+    "a an the of to for in on at by with from and or but nor so as if than that who's whose who which "
+    "my your his her its our their i i'm i've i'd you you're we they he she it's is are was were be been "
+    "am do does did have has had will would can could should must not no".split()
+)
+
+
 def _split_call(p: Phrase, notes: list[ScoreNote], bpb: int) -> list[tuple[Phrase, list[ScoreNote]]]:
     """Split a long shantyman line at the word start nearest its middle."""
     starts = [i for i, n in enumerate(notes) if n.word and i > 0]
     if not starts:
         return [(p, notes)]
     mid = (notes[0].beat + notes[-1].beat + notes[-1].length) / 2
-    # Prefer a word that follows a rest, then the one nearest the middle.
+    # Prefer a word that follows a rest, then the one nearest the middle, and
+    # never leave a small word ("of", "a", "the") hanging at the end of a call.
     def cost(i: int) -> float:
         rest = notes[i].beat - (notes[i - 1].beat + notes[i - 1].length)
-        return abs(notes[i].beat - mid) - min(rest, 1.0)
+        prev = next((n.word for n in reversed(notes[:i]) if n.word), "")
+        hanging = prev.lower() in _LINKS
+        return abs(notes[i].beat - mid) - min(rest, 1.0) + 4.0 * hanging
 
     i = min(starts, key=cost)
     a, b = notes[:i], [replace(n) for n in notes[i:]]
