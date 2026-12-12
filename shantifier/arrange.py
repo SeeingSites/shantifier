@@ -74,10 +74,8 @@ def build_midi(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint
     spb = 60.0 / shanty.bpm  # seconds per output beat
     # MIDI tempo counts quarter notes; a 6/8 beat is a dotted quarter.
     pm = pretty_midi.PrettyMIDI(initial_tempo=shanty.bpm * (1.5 if shanty.style == "6/8" else 1.0))
-    if shanty.style == "6/8":
-        pm.time_signature_changes.append(pretty_midi.TimeSignature(6, 8, 0.0))
-    else:
-        pm.time_signature_changes.append(pretty_midi.TimeSignature(4, 4, 0.0))
+    num, den = {"6/8": (6, 8), "4/4": (4, 4), "3/4": (3, 4)}[shanty.style]
+    pm.time_signature_changes.append(pretty_midi.TimeSignature(num, den, 0.0))
 
     def t(beat: float) -> float:
         jitter = rng.uniform(-0.006, 0.006) if opts.humanize else 0.0
@@ -133,21 +131,25 @@ def build_midi(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint
             beat = bar_start + b
             if final:
                 break
-            # Bass: root on the bar's first beat, alternating with the fifth.
-            bp = root if b % 2 == 0 else fifth
-            bass.notes.append(pretty_midi.Note(vel(96 if b == 0 else 84), bp, t(beat), t(beat + eighth * (2 if sub == 3 else 1.6))))
-            # Accordion squeezes on the off-eighths.
-            offs = (1, 2) if sub == 3 else (1,)
+            waltz = bpb == 3
+            # Bass: root on the bar's first beat, alternating with the fifth
+            # (waltz time: "oom" on beat 1 only).
+            if not waltz or b == 0:
+                bp = root if b % 2 == 0 else fifth
+                blen = eighth * (2 if sub == 3 else 1.6)
+                bass.notes.append(pretty_midi.Note(vel(96 if b == 0 else 84), bp, t(beat), t(beat + blen)))
+            # Accordion squeezes on the off-eighths ("pah-pah" on 2 and 3 in waltz time).
+            offs = (0,) if waltz and b > 0 else () if waltz else (1, 2) if sub == 3 else (1,)
             for o in offs:
                 s = beat + o * eighth
                 for p in upper:
-                    chords.notes.append(pretty_midi.Note(vel(70 if o == 1 else 62), p, t(s), t(s + eighth * 0.8)))
+                    chords.notes.append(pretty_midi.Note(vel(70 if o < 2 else 62), p, t(s), t(s + eighth * 0.8)))
             # Stomp on every beat; bodhran pickup on the last eighth.
             drums.notes.append(pretty_midi.Note(vel(108 if b == 0 else 96), KICK, t(beat), t(beat + 0.1)))
             drums.notes.append(pretty_midi.Note(vel(52), LOW_TOM, t(beat + (sub - 1) * eighth), t(beat + (sub - 1) * eighth + 0.1)))
             if beat >= melody_start - bpb and in_response(beat):
-                clap_beat = (b % 2 == 1) if bpb == 2 else (b % 2 == 1)
-                if clap_beat:
+                # Claps on the off-beats of the bar: 2 (6/8), 2 and 4 (4/4), 2 and 3 (3/4).
+                if (b > 0) if waltz else (b % 2 == 1):
                     drums.notes.append(pretty_midi.Note(vel(100), CLAP, t(beat), t(beat + 0.1)))
                 drums.notes.append(pretty_midi.Note(vel(58), TAMBOURINE, t(beat + eighth * (sub - 1)), t(beat + eighth * sub)))
         if final:

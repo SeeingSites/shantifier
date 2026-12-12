@@ -39,3 +39,18 @@ def hard_song(tmp_path_factory):
     out = tmp_path_factory.mktemp("hard")
     make_test_song.build(out, SOUNDFONT, hard=True)
     return out
+
+
+@pytest.fixture(scope="session")
+def make_song(tmp_path_factory):
+    """Build a variant of the test song: make_song(minor=True, transpose=9, ...)."""
+    if not (shutil.which("fluidsynth") and SOUNDFONT):
+        pytest.skip("needs fluidsynth and a GM soundfont")
+    import make_test_song
+
+    def build(**kw):
+        out = tmp_path_factory.mktemp("song")
+        make_test_song.build(out, SOUNDFONT, **kw)
+        return out
+
+    return build

@@ -129,12 +129,22 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     mode = resolve_mode(opts.mode, analysis.is_major)
     pmap = pitch_mapper(analysis.tonic, analysis.is_major, mode)
     grid = BeatGrid(analysis.beat_times)
-    warp = swing if style == "6/8" else (lambda x: x)
+    meter = analysis.beats_per_bar
+    if meter == 3 and style == "6/8":
+        # A 3/4 bar is six eighths, exactly one 6/8 bar: regroup, no swing needed.
+        warp, unwarp = (lambda x: x * 2.0 / 3.0), (lambda b: b * 1.5)
+    elif style == "6/8":
+        warp, unwarp = swing, (lambda b: b)  # integer beats map to themselves
+    else:
+        warp, unwarp = (lambda x: x), (lambda b: b)
+        if meter == 3:
+            style = "3/4"
     subdivision = 3 if style == "6/8" else 2
-    beats_per_bar = 2 if style == "6/8" else 4
+    beats_per_bar = {"6/8": 2, "4/4": 4, "3/4": 3}[style]
     step = 1.0 / subdivision  # one eighth note in output beats
     fine = step / 2  # sixteenth
-    bpm = choose_bpm(analysis.tempo, opts)
+    # Regrouping 3/4 into 6/8 puts three original beats into two shanty beats.
+    bpm = choose_bpm(analysis.tempo * (2.0 / 3.0 if meter == 3 and style == "6/8" else 1.0), opts)
     phase = analysis.downbeat_phase
 
     src = sorted(analysis.notes, key=lambda n: n.start)
@@ -147,7 +157,8 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     # Original beats (shifted so beat 0 is a downbeat) for each note.
     xs = [(grid.to_beats(n.start) - phase, grid.to_beats(n.end) - phase) for n in src]
     first = min(x for x, _ in xs)
-    shift = opts.intro_beats - 4 * math.floor(first / 4)  # whole 4-beat bars keep downbeats aligned
+    # Shift by whole bars of the original so its downbeats stay downbeats.
+    shift = opts.intro_beats - warp(meter * math.floor(first / meter))
 
     # Warp, quantize, resolve collisions.
     placed: list[ScoreNote] = []
@@ -196,9 +207,9 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
 
     last = max(nt.beat + nt.length for nt in placed)
     total = (math.ceil(last / beats_per_bar) + opts.outro_bars) * beats_per_bar
-    chords = harmonize(placed, analysis, mode, pmap, beats_per_bar, total, shift, phase)
+    chords = harmonize(placed, analysis, mode, pmap, beats_per_bar, total, shift, phase, unwarp)
 
-    time_map = build_time_map(grid, warp, shift, phase, bpm, analysis.duration, style)
+    time_map = build_time_map(grid, warp, shift, phase, bpm, analysis.duration, 0.5 if warp is swing else 1.0)
     return Shanty(
         style=style,
         mode=mode,
@@ -360,6 +371,7 @@ def harmonize(
     total: float,
     shift: float,
     phase: int,
+    unwarp=lambda b: b,
 ) -> list[tuple[float, list[int]]]:
     tonic = analysis.tonic
     cands = chord_set(mode, analysis.is_major)
@@ -383,8 +395,9 @@ def harmonize(
                 w = ov * (1.5 if abs(nt.beat - b0) < 1e-6 else 1.0)
                 mel[nt.pitch % 12] += w
         acc = np.zeros(12)
-        for ob in range(beats_per_bar):
-            k = int(round(b0 + ob - shift + phase))
+        ka = int(math.floor(unwarp(b0 - shift) + 1e-6)) + phase
+        kb = int(math.ceil(unwarp(b1 - shift) - 1e-6)) + phase
+        for k in range(ka, kb):
             if 0 <= k < len(chroma):
                 for pc in range(12):
                     acc[move[pc]] += chroma[k][pc]
@@ -423,15 +436,13 @@ def voice_chord(tonic: int, intervals: tuple[int, ...]) -> list[int]:
     return [root] + sorted(upper)
 
 
-def build_time_map(grid: BeatGrid, warp, shift: float, phase: int, bpm: float, duration: float, style: str):
-    """Pairs of (original seconds, output seconds) at every beat and half beat."""
+def build_time_map(grid: BeatGrid, warp, shift: float, phase: int, bpm: float, duration: float, stepx: float):
+    """Pairs of (original seconds, output seconds) every `stepx` original beats."""
     sec_per_beat = 60.0 / bpm
     x_start = grid.to_beats(0.0) - phase
     x_end = grid.to_beats(duration) - phase
     pts = []
-    k = math.floor(x_start)
-    stepx = 0.5 if style == "6/8" else 1.0
-    x = float(k)
+    x = float(math.floor(x_start))
     while x <= x_end + stepx:
         t_orig = grid.to_seconds(x + phase)
         t_new = (warp(x) + shift) * sec_per_beat

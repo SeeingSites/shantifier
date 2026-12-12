@@ -48,7 +48,7 @@ class Analysis:
     duration: float
     tempo: float  # beats per minute of the detected beat grid
     beat_times: list[float]  # seconds, original timeline
-    downbeat_phase: int  # index (0-3) of the first downbeat in beat_times
+    downbeat_phase: int  # index of the first downbeat in beat_times (0..beats_per_bar-1)
     tonic: int  # pitch class 0-11 (0 = C)
     is_major: bool
     key_confidence: float
@@ -56,6 +56,7 @@ class Analysis:
     notes: list[Note]  # vocal melody, seconds
     # 12-bin chroma of the accompaniment for every beat (len == len(beat_times)).
     beat_chroma: list[list[float]] = field(default_factory=list)
+    beats_per_bar: int = 4  # of the original song: 4, or 3 for waltz time
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -96,11 +97,11 @@ class Phrase:
 class Shanty:
     """The finished arrangement plan, independent of how it is rendered."""
 
-    style: str  # "6/8" or "4/4"
+    style: str  # "6/8", "4/4", or "3/4" (stomp style on a waltz-time song)
     mode: str  # "dorian", "aeolian", "keep"
     tonic: int
     bpm: float  # output tempo, beats (dotted quarters in 6/8) per minute
-    beats_per_bar: int  # always 2 output beats per 6/8 bar, 4 per 4/4 bar
+    beats_per_bar: int  # 2 output beats per 6/8 bar, 4 per 4/4, 3 per 3/4
     subdivision: int  # eighths per beat: 3 for 6/8, 2 for 4/4
     lead_in_beats: float  # beats of intro before the first melody beat
     melody: list[ScoreNote]

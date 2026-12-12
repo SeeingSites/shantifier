@@ -76,14 +76,14 @@ def chord_pitches(root, q):
     return [root - 12, root, root + third, root + 7]
 
 
-def tempo_map(hard: bool):
+def tempo_map(hard: bool, spb: float = SPB):
     """Seconds for a beat position; the hard version drifts like a live band."""
     if not hard:
-        return lambda b: b * SPB
+        return lambda b: b * spb
 
     def f(b: float) -> float:
         # +-3% tempo wander over ~24 beats, integrated.
-        return b * SPB + 0.03 * SPB * (24 / (2 * np.pi)) * (1 - np.cos(2 * np.pi * b / 24))
+        return b * spb + 0.03 * spb * (24 / (2 * np.pi)) * (1 - np.cos(2 * np.pi * b / 24))
 
     return f
 
@@ -123,23 +123,64 @@ def sing(notes, sr: int, rng: np.random.Generator, total: float) -> np.ndarray:
     return 0.5 * out / (np.abs(out).max() + 1e-9)
 
 
-def build(out_dir: Path, soundfont: str, hard: bool = False, seed: int = 3) -> None:
+MINOR = {4: 3, 9: 8, 11: 10}  # C major -> C natural minor
+
+
+def waltz(ln):
+    """Squeeze a 4/4 line into two bars of 3/4: six eighths, then a quarter and a half."""
+    notes = [n for n, _w in ln]
+    bar1 = [(i * 0.5, 0.45, notes[i][2]) for i in range(6)]
+    tail = [n for n in notes if n[0] >= 4.0]
+    bar2 = [(3.0, 0.92, tail[0][2]), (4.0, 1.84, tail[-1][2])]
+    return [(n, "") for n in bar1 + bar2]
+
+
+def build(
+    out_dir: Path,
+    soundfont: str,
+    hard: bool = False,
+    seed: int = 3,
+    transpose: int = 0,
+    minor: bool = False,
+    bpm: float = BPM,
+    meter: int = 4,
+    pickup: bool = False,
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    T = tempo_map(hard)
+    spb = 60.0 / bpm
+    T = tempo_map(hard, spb)
+
+    def pm_(p: int) -> int:
+        rel = p % 12
+        if minor and rel in MINOR:
+            p += MINOR[rel] - rel
+        return p + transpose
+
+    song = [waltz(ln) for ln in SONG] if meter == 3 else SONG
+    line_beats = 2 * meter
     sung = []
     (out_dir / "stems").mkdir(exist_ok=True)
-    voc = pretty_midi.PrettyMIDI(initial_tempo=BPM)
-    acc = pretty_midi.PrettyMIDI(initial_tempo=BPM)
+    voc = pretty_midi.PrettyMIDI(initial_tempo=bpm)
+    acc = pretty_midi.PrettyMIDI(initial_tempo=bpm)
     singer = pretty_midi.Instrument(53, name="Voice")  # Voice Oohs
     piano = pretty_midi.Instrument(0, name="Piano")
     bass = pretty_midi.Instrument(33, name="Bass")
     drums = pretty_midi.Instrument(0, is_drum=True, name="Drums")
     lrc = []
-    for li, ln in enumerate(SONG):
-        base = INTRO_BEATS + li * 8
-        lrc.append((T(base - 0.05), LINE_TEXT[li]))
-        for (b, length, p), _word in ln:
+    intro = INTRO_BEATS if meter == 4 else 3.0
+    for li, ln in enumerate(song):
+        base = intro + li * line_beats
+        lrc.append((T(base - (0.55 if pickup and li % 4 == 0 else 0.05)), LINE_TEXT[li]))
+        notes = list(ln)
+        if pickup:
+            # A held last note leaves room for the next line's pickup.
+            (b, length, p), w = notes[-1]
+            notes[-1] = ((b, length * 0.6, p), w)
+            if li % 4 == 0:
+                notes.insert(0, ((-0.5, 0.42, G), "Oh"))
+        for (b, length, p), _word in notes:
+            p = pm_(p)
             jit = rng.normal(0, 0.025) if hard else 0.0
             t0, t1 = T(base + b) + jit, T(base + b + length) + jit
             if hard and length < 0.5:
@@ -147,14 +188,22 @@ def build(out_dir: Path, soundfont: str, hard: bool = False, seed: int = 3) -> N
             singer.notes.append(pretty_midi.Note(96, p, t0, t1))
             sung.append((t0, t1, p))
         for bar, (root, q) in enumerate(CHORDS[li % 4]):
-            b0 = base + bar * 4
-            for beat in range(4):
+            b0 = base + bar * meter
+            for beat in range(meter):
+                if meter == 3 and beat == 0:
+                    bass.notes.append(pretty_midi.Note(96, pm_(root) - 24, T(b0), T(b0 + 0.9)))
+                    continue
                 for p in chord_pitches(root, q)[1:]:
-                    piano.notes.append(pretty_midi.Note(62, p - 12, T(b0 + beat), T(b0 + beat + 0.9)))
-                bass.notes.append(pretty_midi.Note(90, root - 24, T(b0 + beat), T(b0 + beat + 0.9)))
-    total_beats = INTRO_BEATS + len(SONG) * 8 + 2
+                    piano.notes.append(pretty_midi.Note(62, pm_(p) - 12, T(b0 + beat), T(b0 + beat + 0.9)))
+                if meter == 4:
+                    bass.notes.append(pretty_midi.Note(90, pm_(root) - 24, T(b0 + beat), T(b0 + beat + 0.9)))
+    total_beats = intro + len(song) * line_beats + 2
     for beat in range(int(total_beats) - 2):
         t = T(beat)
+        if meter == 3:
+            kick = beat % 3 == 0
+            drums.notes.append(pretty_midi.Note(100 if kick else 55, 36 if kick else 42, t, t + 0.1))
+            continue
         drums.notes.append(pretty_midi.Note(100 if beat % 2 == 0 else 70, 36 if beat % 2 == 0 else 38, t, t + 0.1))
         for h in (0, 0.5):
             drums.notes.append(pretty_midi.Note(60, 42, T(beat + h), T(beat + h) + 0.05))
@@ -190,7 +239,10 @@ def build(out_dir: Path, soundfont: str, hard: bool = False, seed: int = 3) -> N
     with open(out_dir / "truth.json", "w") as f:
         import json
 
-        json.dump({"notes": sung, "tonic": 0, "major": True, "bpm": BPM, "intro_beats": INTRO_BEATS}, f)
+        json.dump(
+            {"notes": sung, "tonic": transpose % 12, "major": not minor, "bpm": bpm, "meter": meter, "pickup": pickup},
+            f,
+        )
     print(f"Wrote test song to {out_dir}")
 
 
@@ -202,5 +254,11 @@ if __name__ == "__main__":
     ap.add_argument("--soundfont", default="/usr/share/sounds/sf2/FluidR3_GM.sf2")
     ap.add_argument("--hard", action="store_true", help="human-ish singer (vibrato, slides, drift), wandering tempo, stem bleed")
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--transpose", type=int, default=0, help="semitones up from C")
+    ap.add_argument("--minor", action="store_true", help="natural minor instead of major")
+    ap.add_argument("--bpm", type=float, default=BPM)
+    ap.add_argument("--meter", type=int, choices=[3, 4], default=4, help="4/4, or 3/4 waltz time")
+    ap.add_argument("--pickup", action="store_true", help="start sections on an upbeat")
     a = ap.parse_args()
-    build(Path(a.out), a.soundfont, hard=a.hard, seed=a.seed)
+    build(Path(a.out), a.soundfont, hard=a.hard, seed=a.seed, transpose=a.transpose, minor=a.minor,
+          bpm=a.bpm, meter=a.meter, pickup=a.pickup)

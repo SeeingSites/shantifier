@@ -36,7 +36,7 @@ def analyse(vocals_wav: Path, accomp_wav: Path) -> Analysis:
     chroma = librosa.feature.chroma_cqt(y=acc if np.abs(acc).max() > 1e-4 else mix, sr=SR, hop_length=HOP)
     tonic, is_major, conf = estimate_key(chroma.sum(axis=1))
     beat_chroma = chroma_per_beat(chroma, beat_times, duration)
-    phase = downbeat_phase(acc if np.abs(acc).max() > 1e-4 else mix, beat_times, beat_chroma)
+    meter, phase = bar_structure(acc if np.abs(acc).max() > 1e-4 else mix, beat_times, beat_chroma)
 
     log("Extracting the vocal melody")
     notes, tuning = extract_melody(voc)
@@ -50,7 +50,7 @@ def analyse(vocals_wav: Path, accomp_wav: Path) -> Analysis:
         tonic, is_major, conf = estimate_key(combined)
 
     log(
-        f"Tempo {tempo:.1f} BPM, key {_PC[tonic]} {'major' if is_major else 'minor'} "
+        f"Tempo {tempo:.1f} BPM in {meter}/4, key {_PC[tonic]} {'major' if is_major else 'minor'} "
         f"(confidence {conf:.2f}), {len(notes)} melody notes"
     )
     return Analysis(
@@ -59,6 +59,7 @@ def analyse(vocals_wav: Path, accomp_wav: Path) -> Analysis:
         tempo=float(tempo),
         beat_times=[float(t) for t in beat_times],
         downbeat_phase=int(phase),
+        beats_per_bar=int(meter),
         tonic=int(tonic),
         is_major=bool(is_major),
         key_confidence=float(conf),
@@ -102,14 +103,16 @@ def track_beats(mix: np.ndarray, acc: np.ndarray) -> tuple[float, np.ndarray]:
     return tempo, np.asarray(times, dtype=float)
 
 
-def downbeat_phase(acc: np.ndarray, beat_times: np.ndarray, beat_chroma: list[list[float]] | None = None) -> int:
-    """Which of the first four beats is beat 1 of a 4/4 bar.
+def bar_structure(
+    acc: np.ndarray, beat_times: np.ndarray, beat_chroma: list[list[float]] | None = None
+) -> tuple[int, int]:
+    """Beats per bar (4, or 3 for waltz time) and which early beat is beat 1.
 
     Evidence: kick-drum/bass hits (low band), no snare (backbeats land on 2
     and 4), and chord changes (harmony usually moves on the bar line).
     """
-    if len(beat_times) < 8:
-        return 0
+    if len(beat_times) < 12:
+        return 4, 0
     frames = np.clip(librosa.time_to_frames(beat_times, sr=SR, hop_length=HOP), 0, None)
 
     S = np.abs(librosa.stft(acc, n_fft=2048, hop_length=HOP)) ** 2
@@ -136,8 +139,16 @@ def downbeat_phase(acc: np.ndarray, beat_times: np.ndarray, beat_chroma: list[li
         nov = np.r_[0.0, 1.0 - np.sum(c[1:] * c[:-1], axis=1)]
         n = min(len(nov), len(score))
         score = score[:n] + z(nov[:n])
-    scores = [score[p::4].mean() for p in range(4)]
-    return int(np.argmax(scores))
+    def contrast(m: int) -> tuple[float, int]:
+        means = [score[p::m].mean() for p in range(m)]
+        return float(max(means) - np.mean(means)), int(np.argmax(means))
+
+    c4, p4 = contrast(4)
+    c3, p3 = contrast(3)
+    # Waltz time only when it clearly explains the accents better.
+    if c3 > 1.3 * c4 and c3 > 0.25:
+        return 3, p3
+    return 4, p4
 
 
 def estimate_key(chroma_sum: np.ndarray) -> tuple[int, bool, float]:

@@ -104,3 +104,46 @@ def test_melody_survives_a_human_singer(hard_song, tmp_path):
     assert right_pitch == hits
     assert an.tonic == 0 and an.is_major
     assert 0.2 < an.tuning < 0.45  # the singer sits ~30 cents sharp
+
+
+def _plan(song, tmp_path, **kw):
+    opts = PipelineOptions(
+        source=str(song / "stems"),
+        stems_dir=song / "stems",
+        lyrics_file=song / "lyrics.lrc",
+        output=tmp_path / "out.wav",
+        work_dir=tmp_path / "work",
+        mp3=False,
+        **kw,
+    )
+    run_pipeline(opts)
+    work = tmp_path / "work" / song.name
+    return json.loads((work / "shanty.json").read_text()), json.loads((work / "analysis.json").read_text())
+
+
+@needs_fluidsynth
+def test_minor_song_stays_minor(make_song, tmp_path):
+    plan, an = _plan(make_song(transpose=9, minor=True, bpm=96), tmp_path)
+    assert an["tonic"] == 9 and not an["is_major"]  # A minor
+    assert plan["mode"] == "aeolian"
+    assert all(n["pitch"] == n["src_pitch"] for n in plan["melody"])  # nothing to move
+
+
+@needs_fluidsynth
+def test_pickup_note_lands_before_the_bar_line(make_song, tmp_path):
+    plan, _ = _plan(make_song(pickup=True, hard=True), tmp_path)
+    first, second = plan["melody"][0], plan["melody"][1]
+    assert second["beat"] % 2 == 0  # the line proper starts on a 6/8 downbeat
+    assert abs((second["beat"] - first["beat"]) - 1 / 3) < 1e-6  # one eighth of pickup
+
+
+@needs_fluidsynth
+def test_waltz_regroups_into_six_eight(make_song, tmp_path):
+    plan, an = _plan(make_song(meter=3, bpm=100, transpose=2), tmp_path)
+    assert an["beats_per_bar"] == 3
+    assert plan["style"] == "6/8"
+    # Each two-bar 3/4 line becomes two 6/8 bars, starting on a downbeat.
+    starts = [p["start_beat"] for p in plan["phrases"]]
+    assert all(s % 2 == 0 for s in starts)
+    assert all(b - a == 4 for a, b in zip(starts, starts[1:]))
+    assert 84 <= plan["bpm"] <= 90  # three quarter beats per two shanty beats, kept singable
