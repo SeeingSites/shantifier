@@ -205,8 +205,10 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         bar = int(n.beat // bpb)
         b0, b1 = n.beat, n.beat + n.length
         if role == "response":
-            note(squeeze_tune, n.velocity - 18, n.pitch + acc_shift, b0, b1)
-            note(fiddle, n.velocity - 26, n.pitch + fid_shift, b0, b1)
+            # With singers the doubling stays under the voices (same notes, same range).
+            under = 16 if opts.vocals_present else 0
+            note(squeeze_tune, n.velocity - 18 - under, n.pitch + acc_shift, b0, b1)
+            note(fiddle, n.velocity - 26 - under, n.pitch + fid_shift, b0, b1)
             if bar >= final_chorus:
                 note(whistle, n.velocity - 22, n.pitch + whistle_shift, b0, b1)
             if not opts.vocals_present:

@@ -14,7 +14,6 @@ from pathlib import Path
 
 from .util import log, run
 
-
 _BARE_YOUTUBE = re.compile(r"^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)/", re.IGNORECASE)
 
 

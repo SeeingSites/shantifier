@@ -5,8 +5,8 @@ import subprocess
 
 import pytest
 import soundfile as sf
-
 from conftest import needs_fluidsynth
+
 from shantifier import pipeline
 from shantifier.download import content_id, fetch_audio, normalize_source
 from shantifier.pipeline import PipelineOptions, run_pipeline

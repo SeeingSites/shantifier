@@ -8,9 +8,9 @@ from pathlib import Path
 
 from . import analysis as analysis_mod
 from .arrange import ArrangeOptions, build_arrangement, melody_midi
-from .percussion import render_hits
 from .download import content_id, fetch_audio, is_url, normalize_source, slug_for
 from .lyrics import lines_to_json, read_lyrics_file, shanty_lyric_sheet, transcribe
+from .percussion import render_hits
 from .render import find_soundfont, mix, render_midi, to_mp3
 from .separate import separate, stems_from_dir
 from .transform import TransformOptions, build_shanty

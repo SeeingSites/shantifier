@@ -1,8 +1,8 @@
 import json
 
 import soundfile as sf
-
 from conftest import needs_fluidsynth, needs_rubberband
+
 from shantifier.pipeline import PipelineOptions, run_pipeline
 from shantifier.transform import TransformOptions
 

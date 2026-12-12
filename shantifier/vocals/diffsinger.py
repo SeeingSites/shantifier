@@ -598,8 +598,9 @@ class DiffSingerBackend(VocalBackend):
                     out[a:b] += wav[: b - a] * v.gain * norm
             log(f"  phrase {k + 1}/{len(segs)} ({seg.role}, {len(voices)} voice{'s' if len(voices) > 1 else ''})")
         if sr != ctx.sample_rate:
-            from scipy.signal import resample_poly
             from math import gcd
+
+            from scipy.signal import resample_poly
 
             g = gcd(sr, ctx.sample_rate)
             out = resample_poly(out, ctx.sample_rate // g, sr // g).astype(np.float32)

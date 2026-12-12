@@ -29,7 +29,14 @@ import numpy as np
 
 from ..util import log, write_audio
 from .base import VocalBackend, VocalContext
-from .diffsinger import Segment, SungNote, choose_transpose, pitch_curve, plan_segments, shantifier_home
+from .diffsinger import (
+    Segment,
+    SungNote,
+    choose_transpose,
+    pitch_curve,
+    plan_segments,
+    shantifier_home,
+)
 from .ds_text import Syllable, clean_word
 
 SR = 24000

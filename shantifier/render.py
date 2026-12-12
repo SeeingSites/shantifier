@@ -106,7 +106,12 @@ def mix(
         # Let the band step back a little (up to 3 dB) while someone sings, so the words carry.
         env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
         env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
-        dry = dry * (1.0 - 0.35 * env)[:, None] + voc
+        # ...and mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
+        from scipy import signal
+
+        sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
+        presence = signal.sosfiltfilt(sos, band * 0.8, axis=0)
+        dry = (dry - 0.5 * env[:, None] * presence) * (1.0 - 0.25 * env)[:, None] + voc
         wet_send = wet_send + voc * 0.22
     out = dry + room_reverb(wet_send, sr)
     out = _compress(out, sr)
