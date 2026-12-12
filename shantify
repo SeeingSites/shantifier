@@ -38,8 +38,30 @@ gpu=()
 if command -v nvidia-smi >/dev/null 2>&1; then gpu=(--gpus all); fi
 tty=()
 if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
-exec docker run --rm "${gpu[@]}" "${tty[@]}" --entrypoint "$prog" \
+
+# The container sees the current folder as /work. Files and folders given by
+# path elsewhere (a song in ~/Music, say) are mounted read-only and the
+# argument is rewritten to point at them.
+mounts=()
+args=()
+n=0
+for a in "$@"; do
+  if [[ "$a" != -* && -e "$a" ]]; then
+    abs="$(cd "$(dirname "$a")" && pwd)/$(basename "$a")"
+    case "$abs" in
+      "$PWD"/*) a="/work/${abs#"$PWD"/}" ;;
+      *)
+        n=$((n + 1))
+        mounts+=(-v "$(dirname "$abs"):/in/$n:ro")
+        a="/in/$n/$(basename "$abs")"
+        ;;
+    esac
+  fi
+  args+=("$a")
+done
+
+exec docker run --rm ${gpu[@]+"${gpu[@]}"} ${tty[@]+"${tty[@]}"} ${mounts[@]+"${mounts[@]}"} --entrypoint "$prog" \
   -v "$PWD:/work" -v "$cache:/cache" -e SHANTIFIER_HOME=/cache \
   -u "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_CACHE_HOME=/cache \
   -e TORCH_HOME=/cache/torch -e HF_HOME=/cache/huggingface -e NUMBA_CACHE_DIR=/cache/numba \
-  "$image" "$@"
+  "$image" ${args[@]+"${args[@]}"}

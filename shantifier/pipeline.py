@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import analysis as analysis_mod
 from .arrange import ArrangeOptions, build_midi, melody_midi
-from .download import fetch_audio, slug_for
+from .download import content_id, fetch_audio, is_url, normalize_source, slug_for
 from .lyrics import lines_to_json, read_lyrics_file, shanty_lyric_sheet, transcribe
 from .render import find_soundfont, mix, render_midi, to_mp3
 from .separate import separate, stems_from_dir
@@ -45,6 +45,7 @@ class PipelineOptions:
 
 
 def run_pipeline(opts: PipelineOptions) -> Path:
+    opts.source = normalize_source(opts.source)
     slug = slug_for(opts.source)
     work = Path(opts.work_dir) / slug
     work.mkdir(parents=True, exist_ok=True)
@@ -53,7 +54,14 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         out_wav = out_wav.with_suffix(".wav")
 
     # Cached stages are keyed on the inputs that shape them.
-    key = json.dumps({"src": opts.source, "start": opts.start, "dur": opts.duration, "stems": str(opts.stems_dir)})
+    # Local files and stems are keyed on their contents, so an edited file is never stale.
+    if opts.stems_dir:
+        src_id = "stems:" + content_id(Path(opts.stems_dir))
+    elif is_url(opts.source):
+        src_id = opts.source
+    else:
+        src_id = "file:" + content_id(Path(opts.source)) if Path(opts.source).expanduser().is_file() else opts.source
+    key = json.dumps({"src": src_id, "start": opts.start, "dur": opts.duration})
     key_file = work / "input.key"
     if not opts.force and key_file.exists() and key_file.read_text() != key:
         log("Input changed since the last run in this folder; recomputing")

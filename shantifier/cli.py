@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Turn a song (YouTube link or audio file) into a recognizable sea shanty.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    p.add_argument("source", nargs="?", help="YouTube URL (anything yt-dlp supports) or a local audio file")
+    p.add_argument("source", nargs="?", help="YouTube URL (anything yt-dlp supports) or a local audio file: WAV, MP3, FLAC, M4A, or anything ffmpeg reads")
     p.add_argument("-o", "--output", type=Path, help="output WAV path (an MP3 is written next to it)")
     p.add_argument("--work-dir", type=Path, default=Path("shantifier-work"), help="where stage outputs are cached")
     p.add_argument("--start", type=float, help="start time in seconds (process part of the song)")

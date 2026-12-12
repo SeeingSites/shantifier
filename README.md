@@ -10,6 +10,16 @@ That writes `VIDEO_ID-shanty.wav`, `VIDEO_ID-shanty.mp3` and, when lyrics were
 found, `VIDEO_ID-shanty-lyrics.txt` with the words reworked as shantyman and
 crew lines.
 
+Audio files on your computer work the same way, with no download step:
+
+```bash
+./shantify ~/Music/"Harbour Lights.mp3"     # writes Harbour-Lights-shanty.wav/.mp3
+./shantify song.wav
+```
+
+WAV, MP3, FLAC, M4A, OGG, Opus and anything else ffmpeg reads are accepted,
+including the soundtrack of a video file.
+
 > **Use audio you have the rights to.** Only process recordings you own or are
 > licensed to use, and follow YouTube's Terms of Service. Shantifier does not
 > host, ship or bundle any audio.
@@ -124,7 +134,10 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--soundfont FILE.sf2] [--work-dir DIR] [--force] [--no-mp3]
 ```
 
-- `SOURCE` is a YouTube URL (anything yt-dlp supports) or a local audio file.
+- `SOURCE` is a YouTube URL (anything yt-dlp supports) or a local audio file
+  (WAV, MP3, FLAC, M4A, OGG, or anything ffmpeg reads). Shantifier tells them
+  apart by themselves: a path that exists is a file, and a link is downloaded
+  with yt-dlp. Output is named after the video ID or the file name.
 - Each stage caches its output in `shantifier-work/<name>/`, so changing the
   style, mode or tempo re-runs only the fast stages. A different `--demucs-model` redoes the stems,
   and a different `--whisper-model` or `--language` redoes the lyrics. `--force` starts over.
