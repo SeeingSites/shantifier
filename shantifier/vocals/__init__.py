@@ -1,0 +1,49 @@
+"""Pluggable singing-voice stage.
+
+A backend gets a :class:`VocalContext` (the finished shanty plan, the melody
+as MIDI with lyric events, word-per-note lyrics as JSON, and the original
+vocal stem) and returns a WAV aligned to the shanty's timeline, or None for
+an instrumental shanty.
+
+Built-in backends:
+
+* ``none``    - instrumental: the fiddle and the crew "aahs" carry the tune.
+* ``retime``  - the original singer, re-timed onto the shanty groove and
+                pitch-corrected into the new mode (local, no account needed).
+* ``command`` - run any external program (a local singing synthesizer, or a
+                script that calls a cloud API) through a command template.
+
+Add your own by subclassing :class:`VocalBackend` and either registering it
+in ``BACKENDS`` or passing ``--vocals my_package.module:MyBackend``.
+"""
+
+from __future__ import annotations
+
+import importlib
+
+from .base import VocalBackend, VocalContext
+from .command import CommandBackend
+from .instrumental import InstrumentalBackend
+from .retime import RetimeBackend
+
+BACKENDS: dict[str, type[VocalBackend]] = {
+    "none": InstrumentalBackend,
+    "instrumental": InstrumentalBackend,
+    "retime": RetimeBackend,
+    "command": CommandBackend,
+}
+
+
+def get_backend(name: str, **options) -> VocalBackend:
+    if name in BACKENDS:
+        return BACKENDS[name](**options)
+    if ":" in name:
+        mod_name, cls_name = name.split(":", 1)
+        cls = getattr(importlib.import_module(mod_name), cls_name)
+        if not (isinstance(cls, type) and issubclass(cls, VocalBackend)):
+            raise TypeError(f"{name} is not a VocalBackend subclass")
+        return cls(**options)
+    raise ValueError(f"Unknown vocal backend {name!r}. Built in: {', '.join(sorted(BACKENDS))}")
+
+
+__all__ = ["BACKENDS", "VocalBackend", "VocalContext", "get_backend"]

@@ -1,0 +1,9 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+shantifier-work/
+demo/
+*.wav
+*.mp3
+*-lyrics.txt

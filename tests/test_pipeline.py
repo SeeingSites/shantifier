@@ -1,0 +1,65 @@
+import json
+
+import soundfile as sf
+
+from conftest import needs_fluidsynth, needs_rubberband
+from shantifier.pipeline import PipelineOptions, run_pipeline
+from shantifier.transform import TransformOptions
+
+
+def _run(demo, tmp_path, **kw):
+    opts = PipelineOptions(
+        source=str(demo / "stems"),
+        stems_dir=demo / "stems",
+        lyrics_file=demo / "lyrics.lrc",
+        output=tmp_path / "out" / "shanty.wav",
+        work_dir=tmp_path / "work",
+        mp3=False,
+        **kw,
+    )
+    return run_pipeline(opts)
+
+
+@needs_fluidsynth
+def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
+    out = _run(demo_song, tmp_path)
+    audio, sr = sf.read(out)
+    assert sr == 44100 and 30 < len(audio) / sr < 80
+    assert 0.5 < abs(audio).max() <= 1.0
+
+    plan = json.loads((tmp_path / "work" / "stems" / "shanty.json").read_text())
+    analysis = json.loads((tmp_path / "work" / "stems" / "analysis.json").read_text())
+    assert abs(analysis["tempo"] - 112) < 3
+    assert analysis["tonic"] == 0 and analysis["is_major"]  # C major
+    assert plan["mode"] == "dorian" and plan["style"] == "6/8"
+    assert 80 <= len(plan["melody"]) <= 95  # the tune has 88 notes
+    pcs = {n["pitch"] % 12 for n in plan["melody"]}
+    assert 3 in pcs and 4 not in pcs  # E became Eb
+    # The melody lands on the 6/8 grid (eighths = thirds of a beat).
+    for n in plan["melody"]:
+        assert abs(n["beat"] * 6 - round(n["beat"] * 6)) < 1e-6
+    # First sung note on a downbeat; the choruses go to the crew.
+    assert plan["melody"][0]["beat"] % 2 == 0
+    roles = [p["role"] for p in plan["phrases"]]
+    assert roles == ["call", "call", "response", "response"] * 2
+    sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
+    assert "CREW:      Oh we'll keep on driving" in sheet
+
+
+@needs_fluidsynth
+def test_stomp_style(demo_song, tmp_path):
+    _run(demo_song, tmp_path, transform=TransformOptions(style="4/4", mode="aeolian", bpm=100))
+    plan = json.loads((tmp_path / "work" / "stems" / "shanty.json").read_text())
+    assert plan["bpm"] == 100 and plan["beats_per_bar"] == 4
+    assert {n["pitch"] % 12 for n in plan["melody"]} & {8, 3}
+
+
+@needs_fluidsynth
+@needs_rubberband
+def test_retime_backend_keeps_the_singer(demo_song, tmp_path):
+    out = _run(demo_song, tmp_path, vocals="retime")
+    voc, sr = sf.read(tmp_path / "work" / "stems" / "vocals_shanty.wav")
+    band, _ = sf.read(tmp_path / "work" / "stems" / "band.wav")
+    assert abs(len(voc) - len(band)) / sr < 3.0
+    assert abs(voc).max() > 0.05
+    assert out.exists()

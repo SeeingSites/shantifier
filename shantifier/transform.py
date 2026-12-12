@@ -1,0 +1,416 @@
+"""Stage 5: turn the analysed song into a shanty arrangement plan.
+
+What changes and what stays (this is what keeps it recognizable):
+
+* The vocal melody keeps its pitch contour, phrase lengths and hook.
+* Rhythm feel changes: each beat of the original becomes one dotted-quarter
+  beat of a swinging 6/8 (straight eighths turn into long-short pairs), or the
+  beat stays straight with a stompy 4/4 groove.
+* Harmony changes: a major song moves to the parallel Dorian (or Aeolian)
+  mode, so the major third and seventh drop a semitone. Chords are re-picked
+  from that mode, guided by the original accompaniment.
+* Phrases are split into call (shantyman) and response (crew). Lines the
+  song repeats - its chorus/hook - go to the crew.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from .lyrics import line_roles
+from .types import Analysis, LyricLine, Phrase, ScoreNote, Shanty
+
+# Semitone moves from major to each target mode (relative to the tonic).
+MODE_MAPS_FROM_MAJOR = {
+    "dorian": {4: 3, 11: 10},
+    "aeolian": {4: 3, 9: 8, 11: 10},
+    "mixolydian": {11: 10},
+    "keep": {},
+}
+MODE_MAPS_FROM_MINOR = {
+    "dorian": {8: 9},
+    "aeolian": {},
+    "mixolydian": {3: 4, 8: 9},
+    "keep": {},
+}
+
+# Diatonic triads per mode, as (name, intervals from tonic).
+MODE_CHORDS = {
+    "dorian": [("i", (0, 3, 7)), ("III", (3, 7, 10)), ("IV", (5, 9, 0)), ("v", (7, 10, 2)), ("VII", (10, 2, 5))],
+    "aeolian": [("i", (0, 3, 7)), ("III", (3, 7, 10)), ("iv", (5, 8, 0)), ("v", (7, 10, 2)), ("VI", (8, 0, 3)), ("VII", (10, 2, 5))],
+    "mixolydian": [("I", (0, 4, 7)), ("IV", (5, 9, 0)), ("v", (7, 10, 2)), ("VII", (10, 2, 5)), ("ii", (2, 5, 9))],
+    "major": [("I", (0, 4, 7)), ("ii", (2, 5, 9)), ("IV", (5, 9, 0)), ("V", (7, 11, 2)), ("vi", (9, 0, 4))],
+}
+
+
+@dataclass
+class TransformOptions:
+    style: str = "6/8"  # "6/8" (swinging) or "4/4" (stomp)
+    mode: str = "auto"  # auto | dorian | aeolian | mixolydian | keep
+    bpm: float | None = None  # output tempo; None = derived from the song
+    min_bpm: float = 84.0
+    max_bpm: float = 124.0
+    intro_beats: int = 4
+    outro_bars: int = 2
+
+
+def resolve_mode(mode: str, is_major: bool) -> str:
+    if mode == "auto":
+        return "dorian" if is_major else "aeolian"
+    return mode
+
+
+def pitch_mapper(tonic: int, is_major: bool, mode: str):
+    table = (MODE_MAPS_FROM_MAJOR if is_major else MODE_MAPS_FROM_MINOR)[mode]
+
+    def f(p: int) -> int:
+        rel = (p - tonic) % 12
+        return p + (table[rel] - rel) if rel in table else p
+
+    return f
+
+
+def chord_set(mode: str, is_major: bool) -> list[tuple[str, tuple[int, ...]]]:
+    if mode == "keep":
+        return MODE_CHORDS["major" if is_major else "aeolian"]
+    return MODE_CHORDS[mode]
+
+
+class BeatGrid:
+    """Maps between original seconds and (fractional) beat indices."""
+
+    def __init__(self, beat_times: list[float]):
+        bt = np.asarray(beat_times, dtype=float)
+        if len(bt) < 2:
+            bt = np.array([0.0, 0.6])
+        self.times = bt
+        self.period = float(np.median(np.diff(bt)))
+
+    def to_beats(self, t: float) -> float:
+        bt = self.times
+        if t <= bt[0]:
+            return (t - bt[0]) / self.period
+        if t >= bt[-1]:
+            return len(bt) - 1 + (t - bt[-1]) / self.period
+        k = int(np.searchsorted(bt, t, side="right") - 1)
+        return k + (t - bt[k]) / (bt[k + 1] - bt[k])
+
+    def to_seconds(self, x: float) -> float:
+        bt = self.times
+        if x <= 0:
+            return bt[0] + x * self.period
+        if x >= len(bt) - 1:
+            return bt[-1] + (x - (len(bt) - 1)) * self.period
+        k = int(math.floor(x))
+        return bt[k] + (x - k) * (bt[k + 1] - bt[k])
+
+
+def swing(x: float) -> float:
+    """Straight-to-compound warp inside each beat: 1/2 -> 2/3, 1/4 -> 1/3, 3/4 -> 5/6."""
+    k = math.floor(x)
+    f = x - k
+    g = f * 4.0 / 3.0 if f < 0.5 else 2.0 / 3.0 + (f - 0.5) * 2.0 / 3.0
+    return k + g
+
+
+def choose_bpm(tempo: float, opts: TransformOptions) -> float:
+    if opts.bpm:
+        return float(opts.bpm)
+    return float(min(max(tempo, opts.min_bpm), opts.max_bpm))
+
+
+def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOptions) -> Shanty:
+    style = opts.style
+    if style not in ("6/8", "4/4"):
+        raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
+    mode = resolve_mode(opts.mode, analysis.is_major)
+    pmap = pitch_mapper(analysis.tonic, analysis.is_major, mode)
+    grid = BeatGrid(analysis.beat_times)
+    warp = swing if style == "6/8" else (lambda x: x)
+    subdivision = 3 if style == "6/8" else 2
+    beats_per_bar = 2 if style == "6/8" else 4
+    step = 1.0 / subdivision  # one eighth note in output beats
+    fine = step / 2  # sixteenth
+    bpm = choose_bpm(analysis.tempo, opts)
+    phase = analysis.downbeat_phase
+
+    src = sorted(analysis.notes, key=lambda n: n.start)
+    if not src:
+        raise RuntimeError(
+            "No melody found in the vocal stem. Is there singing in this clip? "
+            "Try a different --start/--duration."
+        )
+
+    # Original beats (shifted so beat 0 is a downbeat) for each note.
+    xs = [(grid.to_beats(n.start) - phase, grid.to_beats(n.end) - phase) for n in src]
+    first = min(x for x, _ in xs)
+    shift = opts.intro_beats - 4 * math.floor(first / 4)  # whole 4-beat bars keep downbeats aligned
+
+    # Warp, quantize, resolve collisions.
+    placed: list[ScoreNote] = []
+    for n, (x0, x1) in zip(src, xs):
+        b0 = warp(x0) + shift
+        b1 = warp(x1) + shift
+        q0 = round(b0 / step) * step
+        if placed and q0 <= placed[-1].beat + 1e-6:
+            q0 = round(b0 / fine) * fine
+            if q0 <= placed[-1].beat + 1e-6:
+                # Two notes in one sixteenth: keep the longer one.
+                if (n.end - n.start) > (placed[-1].src_end - placed[-1].src_start):
+                    placed[-1].pitch = pmap(n.pitch)
+                    placed[-1].src_pitch = n.pitch
+                    placed[-1].src_start, placed[-1].src_end = n.start, n.end
+                continue
+        q1 = max(q0 + fine, round(b1 / fine) * fine)
+        placed.append(
+            ScoreNote(
+                beat=q0,
+                length=q1 - q0,
+                pitch=pmap(n.pitch),
+                velocity=90,
+                phrase=0,
+                src_start=n.start,
+                src_end=n.end,
+                src_pitch=n.pitch,
+            )
+        )
+    for a, b in zip(placed, placed[1:]):
+        a.length = min(a.length, b.beat - a.beat)
+        # Close tiny gaps for a sung legato line.
+        if 0 < b.beat - (a.beat + a.length) < step * 0.75:
+            a.length = b.beat - a.beat
+    for nt in placed:
+        nt.length = max(nt.length, fine)
+
+    phrases = split_phrases(placed, lines, step)
+    assign_words(placed, lines, phrases)
+    assign_roles(phrases, placed, lines)
+    for nt in placed:
+        on_beat = abs(nt.beat - round(nt.beat)) < 1e-6
+        on_bar = on_beat and int(round(nt.beat)) % beats_per_bar == 0
+        role = phrases[nt.phrase].role
+        nt.velocity = 84 + (14 if on_bar else 7 if on_beat else 0) + (8 if role == "response" else 0)
+
+    last = max(nt.beat + nt.length for nt in placed)
+    total = (math.ceil(last / beats_per_bar) + opts.outro_bars) * beats_per_bar
+    chords = harmonize(placed, analysis, mode, pmap, beats_per_bar, total, shift, phase)
+
+    time_map = build_time_map(grid, warp, shift, phase, bpm, analysis.duration, style)
+    return Shanty(
+        style=style,
+        mode=mode,
+        tonic=analysis.tonic,
+        bpm=bpm,
+        beats_per_bar=beats_per_bar,
+        subdivision=subdivision,
+        lead_in_beats=float(shift),
+        melody=placed,
+        phrases=phrases,
+        chords=chords,
+        total_beats=float(total),
+        time_map=time_map,
+    )
+
+
+def assign_words(notes: list[ScoreNote], lines: list[LyricLine], phrases: list[Phrase]) -> None:
+    """Put a lyric word (or "" for a held syllable) on each melody note."""
+    timed_words = [w for ln in lines if not ln.estimated for w in ln.words]
+    if timed_words:
+        wi = 0
+        last_word = None
+        for nt in notes:
+            mid = 0.5 * (nt.src_start + nt.src_end)
+            while wi < len(timed_words) and timed_words[wi].end < nt.src_start - 0.05:
+                wi += 1
+            if wi < len(timed_words) and timed_words[wi].start - 0.15 <= mid <= timed_words[wi].end + 0.15:
+                w = timed_words[wi]
+                nt.word = "" if w is last_word else w.text
+                last_word = w
+    # Lines whose word times are guesses: spread the words over that phrase's notes.
+    for ph in phrases:
+        if ph.line is None or not (0 <= ph.line < len(lines)) or not lines[ph.line].estimated:
+            continue
+        words = [w.text for w in lines[ph.line].words]
+        ns = [n for n in notes if n.phrase == ph.index]
+        if not words or not ns:
+            continue
+        for n in ns:
+            n.word = ""
+        if len(words) <= len(ns):
+            for j, w in enumerate(words):
+                ns[int(round(j * len(ns) / len(words)))].word = w
+        else:
+            for k, n in enumerate(ns):
+                a = int(round(k * len(words) / len(ns)))
+                b = int(round((k + 1) * len(words) / len(ns)))
+                n.word = " ".join(words[a:b])
+
+
+def split_phrases(notes: list[ScoreNote], lines: list[LyricLine], step: float) -> list[Phrase]:
+    """Group notes into sung phrases (lyric lines when we have timed lyrics)."""
+    timed = [ln for ln in lines if ln.end > ln.start]
+    groups: list[list[ScoreNote]] = []
+    texts: list[str] = []
+    if timed and len(timed) >= 2:
+        idx_for = []
+        for nt in notes:
+            mid = 0.5 * (nt.src_start + nt.src_end)
+            best = min(range(len(timed)), key=lambda i: _dist(mid, timed[i].start, timed[i].end))
+            idx_for.append(best)
+        # Keep line order monotonic so a stray note can't jump backwards.
+        for i in range(1, len(idx_for)):
+            idx_for[i] = max(idx_for[i], idx_for[i - 1])
+        for nt, li in zip(notes, idx_for):
+            if not groups or texts[-1] != f"{li}":
+                groups.append([])
+                texts.append(f"{li}")
+            groups[-1].append(nt)
+        line_ids = [lines.index(timed[int(t)]) for t in texts]
+        texts = [timed[int(t)].text for t in texts]
+    else:
+        for nt in notes:
+            if not groups or nt.beat - (groups[-1][-1].beat + groups[-1][-1].length) >= 0.9:
+                groups.append([])
+            groups[-1].append(nt)
+        # Merge fragments shorter than 4 notes into their neighbour.
+        merged: list[list[ScoreNote]] = []
+        for g in groups:
+            if merged and (len(g) < 4 or len(merged[-1]) < 4):
+                merged[-1].extend(g)
+            else:
+                merged.append(g)
+        groups = merged
+        texts = [""] * len(groups)
+        line_ids = [None] * len(groups)
+    phrases = []
+    for i, (g, text, li) in enumerate(zip(groups, texts, line_ids)):
+        for nt in g:
+            nt.phrase = i
+        phrases.append(
+            Phrase(
+                index=i, start_beat=g[0].beat, end_beat=g[-1].beat + g[-1].length, role="call", text=text, line=li
+            )
+        )
+    return phrases
+
+
+def _dist(t: float, a: float, b: float) -> float:
+    return 0.0 if a <= t <= b else min(abs(t - a), abs(t - b))
+
+
+def assign_roles(phrases: list[Phrase], notes: list[ScoreNote], lines: list[LyricLine]) -> None:
+    if all(p.text for p in phrases) and len(phrases) >= 2:
+        fake = [LyricLine(text=p.text, start=0, end=0) for p in phrases]
+        for p, r in zip(phrases, line_roles(fake)):
+            p.role = r
+        return
+    # No lyrics: phrases whose melody repeats elsewhere are the hook.
+    sigs = []
+    for p in phrases:
+        ns = [n for n in notes if n.phrase == p.index]
+        sigs.append([b.pitch - a.pitch for a, b in zip(ns, ns[1:])])
+    from difflib import SequenceMatcher
+
+    roles = []
+    for i, s in enumerate(sigs):
+        rep = any(
+            len(s) >= 3 and SequenceMatcher(None, s, t).ratio() >= 0.8 for j, t in enumerate(sigs) if j != i
+        )
+        roles.append("response" if rep else "call")
+    frac = roles.count("response") / max(1, len(roles))
+    if frac == 0 or frac > 0.8:
+        roles = ["call" if i % 2 == 0 else "response" for i in range(len(phrases))]
+    for p, r in zip(phrases, roles):
+        p.role = r
+
+
+def harmonize(
+    notes: list[ScoreNote],
+    analysis: Analysis,
+    mode: str,
+    pmap,
+    beats_per_bar: int,
+    total: float,
+    shift: float,
+    phase: int,
+) -> list[tuple[float, list[int]]]:
+    tonic = analysis.tonic
+    cands = chord_set(mode, analysis.is_major)
+    n_bars = int(math.ceil(total / beats_per_bar))
+    # Mode-mapped accompaniment chroma per output bar.
+    chroma = np.asarray(analysis.beat_chroma) if analysis.beat_chroma else np.zeros((0, 12))
+    move = np.arange(12)
+    for pc in range(12):
+        move[pc] = pmap(pc + 60) % 12
+
+    chosen: list[tuple[float, list[int]]] = []
+    prev = None
+    first_melody_bar = int(notes[0].beat // beats_per_bar)
+    last_melody_bar = int((notes[-1].beat + notes[-1].length - 1e-6) // beats_per_bar)
+    for bar in range(n_bars):
+        b0, b1 = bar * beats_per_bar, (bar + 1) * beats_per_bar
+        mel = np.zeros(12)
+        for nt in notes:
+            ov = min(b1, nt.beat + nt.length) - max(b0, nt.beat)
+            if ov > 0:
+                w = ov * (1.5 if abs(nt.beat - b0) < 1e-6 else 1.0)
+                mel[nt.pitch % 12] += w
+        acc = np.zeros(12)
+        for ob in range(beats_per_bar):
+            k = int(round(b0 + ob - shift + phase))
+            if 0 <= k < len(chroma):
+                for pc in range(12):
+                    acc[move[pc]] += chroma[k][pc]
+        name_scores = []
+        for name, iv in cands:
+            pcs = [(tonic + i) % 12 for i in iv]
+            weights = (1.0, 0.8, 0.8)
+            m = sum(w * mel[pc] for w, pc in zip(weights, pcs)) / (mel.sum() + 1e-9)
+            # Penalise melody notes that clash with the chord.
+            clash = sum(mel[pc] for pc in range(12) if pc not in pcs) / (mel.sum() + 1e-9)
+            a = sum(w * acc[pc] for w, pc in zip(weights, pcs)) / (acc.sum() + 1e-9)
+            s = 1.0 * m - 0.4 * clash + 0.7 * a
+            if name in ("i", "I"):
+                s += 0.12
+            if prev == name:
+                s += 0.08
+            name_scores.append((s, name, iv))
+        if bar < first_melody_bar or bar >= last_melody_bar or (mel.sum() == 0 and acc.sum() == 0):
+            best = next(x for x in name_scores if x[1] in ("i", "I"))
+        else:
+            best = max(name_scores)
+        prev = best[1]
+        chosen.append((float(b0), voice_chord(tonic, best[2])))
+    return chosen
+
+
+def voice_chord(tonic: int, intervals: tuple[int, ...]) -> list[int]:
+    """Root-position triad with the root between G2 and F#3 (bass) and a close voicing above."""
+    root_pc = (tonic + intervals[0]) % 12
+    root = 43 + ((root_pc - 43) % 12)  # 43 = G2
+    upper = []
+    for iv in intervals:
+        pc = (tonic + iv) % 12
+        p = 55 + ((pc - 55) % 12)  # within G3..F#4
+        upper.append(p)
+    return [root] + sorted(upper)
+
+
+def build_time_map(grid: BeatGrid, warp, shift: float, phase: int, bpm: float, duration: float, style: str):
+    """Pairs of (original seconds, output seconds) at every beat and half beat."""
+    sec_per_beat = 60.0 / bpm
+    x_start = grid.to_beats(0.0) - phase
+    x_end = grid.to_beats(duration) - phase
+    pts = []
+    k = math.floor(x_start)
+    stepx = 0.5 if style == "6/8" else 1.0
+    x = float(k)
+    while x <= x_end + stepx:
+        t_orig = grid.to_seconds(x + phase)
+        t_new = (warp(x) + shift) * sec_per_beat
+        pts.append((float(t_orig), float(t_new)))
+        x += stepx
+    return pts

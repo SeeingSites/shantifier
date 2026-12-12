@@ -1,0 +1,202 @@
+"""Runs every stage in order, caching each stage's output in a work folder."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from . import analysis as analysis_mod
+from .arrange import ArrangeOptions, build_midi, melody_midi
+from .download import fetch_audio, slug_for
+from .lyrics import lines_to_json, read_lyrics_file, shanty_lyric_sheet, transcribe
+from .render import find_soundfont, mix, render_midi, to_mp3
+from .separate import separate, stems_from_dir
+from .transform import TransformOptions, build_shanty
+from .types import Analysis, LyricLine
+from .util import log
+from .vocals import VocalContext, get_backend
+
+SAMPLE_RATE = 44100
+
+
+@dataclass
+class PipelineOptions:
+    source: str
+    output: Path | None = None
+    work_dir: Path = Path("shantifier-work")
+    start: float | None = None
+    duration: float | None = None
+    stems_dir: Path | None = None
+    demucs_model: str = "htdemucs"
+    lyrics_file: Path | None = None
+    no_lyrics: bool = False
+    whisper_model: str = "small"
+    language: str | None = None
+    transform: TransformOptions = field(default_factory=TransformOptions)
+    vocals: str = "none"
+    vocal_cmd: str | None = None
+    vocal_gain_db: float = 0.0
+    soundfont: str | None = None
+    mp3: bool = True
+    force: bool = False
+    seed: int = 7
+
+
+def run_pipeline(opts: PipelineOptions) -> Path:
+    slug = slug_for(opts.source)
+    work = Path(opts.work_dir) / slug
+    work.mkdir(parents=True, exist_ok=True)
+    out_wav = Path(opts.output) if opts.output else Path(f"{slug}-shanty.wav")
+    if out_wav.suffix.lower() == ".mp3":
+        out_wav = out_wav.with_suffix(".wav")
+
+    # Cached stages are keyed on the inputs that shape them.
+    key = json.dumps({"src": opts.source, "start": opts.start, "dur": opts.duration, "stems": str(opts.stems_dir)})
+    key_file = work / "input.key"
+    if not opts.force and key_file.exists() and key_file.read_text() != key:
+        log("Input changed since the last run in this folder; recomputing")
+        force = True
+    else:
+        force = opts.force
+    key_file.write_text(key)
+
+    # 1. Source audio (not needed when the user brings their own stems)
+    src_wav = work / "source.wav"
+    if opts.stems_dir:
+        log(f"Using stems from {opts.stems_dir}")
+    elif force or not src_wav.exists():
+        fetch_audio(opts.source, src_wav, opts.start, opts.duration, SAMPLE_RATE)
+    else:
+        log("Using cached source audio")
+
+    # 2. Stems
+    if opts.stems_dir:
+        stems = stems_from_dir(Path(opts.stems_dir))
+    else:
+        stems_dir = work / "stems"
+        cached = {"vocals": stems_dir / "vocals.wav", "accompaniment": stems_dir / "accompaniment.wav"}
+        if not force and all(p.exists() for p in cached.values()):
+            log("Using cached stems")
+            stems = cached
+        else:
+            stems = separate(src_wav, stems_dir, opts.demucs_model)
+
+    # 3. Analysis
+    an_path = work / "analysis.json"
+    if not force and an_path.exists():
+        log("Using cached analysis")
+        analysis = Analysis.from_json(json.loads(an_path.read_text()))
+    else:
+        analysis = analysis_mod.analyse(stems["vocals"], stems["accompaniment"])
+        an_path.write_text(json.dumps(analysis.to_json()))
+
+    # 4. Lyrics
+    lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)
+
+    # 5. Shanty plan
+    shanty = build_shanty(analysis, lines, opts.transform)
+    (work / "shanty.json").write_text(json.dumps(asdict(shanty), indent=1))
+    spb = 60.0 / shanty.bpm
+    log(
+        f"Shanty plan: {shanty.style}, {analysis_mod.pc_name(shanty.tonic)} {shanty.mode}, "
+        f"{shanty.bpm:.0f} BPM, {len(shanty.phrases)} phrases "
+        f"({sum(p.role == 'response' for p in shanty.phrases)} for the crew)"
+    )
+
+    # 6. Lyric sheet and vocal-backend inputs
+    title_file = work / "title.txt"
+    title = title_file.read_text().strip() if title_file.exists() else ""
+    sheet = None
+    if lines:
+        roles = _roles_for_lines(lines, shanty)
+        sheet = work / "lyrics_shanty.txt"
+        sheet.write_text(shanty_lyric_sheet(lines, roles, title=(title + " (shanty)") if title else ""))
+    mel_mid = work / "melody.mid"
+    melody_midi(shanty).write(str(mel_mid))
+    roles_by_phrase = {p.index: p.role for p in shanty.phrases}
+    notes_json = work / "notes.json"
+    notes_json.write_text(
+        json.dumps(
+            [
+                {
+                    "start": n.beat * spb,
+                    "end": (n.beat + n.length) * spb,
+                    "pitch": n.pitch,
+                    "word": n.word,
+                    "role": roles_by_phrase.get(n.phrase, "call"),
+                }
+                for n in shanty.melody
+            ],
+            indent=1,
+        )
+    )
+
+    # 7. Vocals
+    total_seconds = shanty.total_beats * spb + 2.5
+    backend = get_backend(opts.vocals, vocal_cmd=opts.vocal_cmd)
+    vocal_wav = backend.render(
+        VocalContext(
+            shanty=shanty,
+            work_dir=work,
+            melody_midi=mel_mid,
+            notes_json=notes_json,
+            lyrics_txt=sheet,
+            original_vocals=stems["vocals"],
+            sample_rate=SAMPLE_RATE,
+            total_seconds=total_seconds,
+            options={"vocal_cmd": opts.vocal_cmd},
+        )
+    )
+
+    # 8. Band
+    band_mid = work / "band.mid"
+    pm = build_midi(
+        shanty,
+        ArrangeOptions(vocals_present=vocal_wav is not None and backend.sings_calls, seed=opts.seed),
+        is_major_hint=analysis.is_major,
+    )
+    pm.write(str(band_mid))
+    band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
+
+    # 9. Mix
+    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db)
+    log(f"Wrote {final}")
+    if opts.mp3:
+        mp3 = to_mp3(final, final.with_suffix(".mp3"))
+        log(f"Wrote {mp3}")
+    if sheet:
+        lyr_out = final.with_name(final.stem + "-lyrics.txt")
+        lyr_out.write_text(sheet.read_text())
+        log(f"Wrote {lyr_out}")
+    return final
+
+
+def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, force: bool) -> list[LyricLine]:
+    if opts.no_lyrics:
+        return []
+    if opts.lyrics_file:
+        return read_lyrics_file(Path(opts.lyrics_file), duration)
+    cache = work / "lyrics.json"
+    if not force and cache.exists():
+        log("Using cached lyrics")
+        return read_lyrics_file(cache, duration)
+    try:
+        lines = transcribe(vocals, opts.whisper_model, opts.language)
+    except Exception as exc:  # transcription is a nice-to-have
+        log(f"Lyrics transcription skipped: {exc}")
+        return []
+    cache.write_text(json.dumps(lines_to_json(lines), indent=1))
+    return lines
+
+
+def _roles_for_lines(lines: list[LyricLine], shanty) -> list[str]:
+    by_text = {p.text: p.role for p in shanty.phrases if p.text}
+    if by_text:
+        return [by_text.get(ln.text, "call") for ln in lines]
+    from .lyrics import line_roles
+
+    return line_roles(lines)
+
+
+__all__ = ["PipelineOptions", "run_pipeline"]
