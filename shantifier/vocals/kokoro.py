@@ -19,7 +19,6 @@ downloaded from the kokoro-onnx project's GitHub releases.
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -196,6 +195,8 @@ class Singer:
     delay: float = 0.0  # seconds late
     gain: float = 1.0
     pan: float = 0.0  # -1 left .. 1 right
+    seed: int = 0  # own vibrato rate and phase, pitch drift
+    grit: float = 0.0  # 0..1: rasp for the shantyman (see roughen())
 
 
 class KokoroSinger:
@@ -387,7 +388,16 @@ class KokoroSinger:
         notes = seg.notes
         if singer.harmony or singer.octave:
             notes = [replace(nt, pitch=nt.pitch + singer.octave) for nt in seg.notes]
-        midi = pitch_curve(Segment(seg.role, notes, seg.spans), start, n, F0_FRAME, singer.detune_cents)
+        rng = np.random.default_rng(singer.seed)
+        midi = pitch_curve(Segment(seg.role, notes, seg.spans), start, n, F0_FRAME, singer.detune_cents, rng=rng)
+        # Each person drifts a little around the note, slowly, in their own way;
+        # the shantyman's voice also wavers a little faster (a rougher tone).
+        drift = np.cumsum(rng.normal(0.0, 1.0, n))
+        drift = np.convolve(drift - np.linspace(drift[0], drift[-1], n), np.ones(15) / 15, mode="same")
+        midi = midi + 0.12 * drift / (np.abs(drift).max() + 1e-9)
+        if singer.grit > 0:
+            jit = np.convolve(rng.normal(0.0, 1.0, n), np.ones(3) / 3, mode="same")
+            midi = midi + 0.08 * singer.grit * jit
         hz = 440.0 * 2 ** ((midi - 69) / 12)
         voiced = np.zeros(n, dtype=bool)
         sung = np.zeros(n, dtype=bool)
@@ -429,11 +439,14 @@ def crew_for(n: int, rng: np.random.Generator, harmony: bool = True) -> list[Sin
         crew.append(
             Singer(
                 voice=voices[k % len(voices)],
-                harmony=harmony and k % 3 == 2,
-                detune_cents=float(rng.uniform(-12, 12)),
-                delay=float(rng.uniform(0.0, 0.035)),
-                gain=float(rng.uniform(0.75, 1.0)),
+                # About a third take the harmony a third below; one sings the tune an octave down.
+                harmony=harmony and k % 3 == 1,
+                octave=-12 if k == n - 1 and n >= 4 else 0,
+                detune_cents=float(rng.uniform(-15, 15)),
+                delay=float(rng.uniform(0.0, 0.07)),
+                gain=float(rng.uniform(0.75, 1.0)) * (0.8 if k == n - 1 and n >= 4 else 1.0),
                 pan=float(np.clip((k - (n - 1) / 2) / max(1, n / 2), -0.9, 0.9)),
+                seed=int(rng.integers(1 << 30)),
             )
         )
     return crew
@@ -445,7 +458,7 @@ class KokoroCrewBackend(VocalBackend):
     Options: ``lead_voice`` (Kokoro speaker for the shantyman; ``a+b`` blends
     two), ``crew_size`` (singers on the crew lines; default 6),
     ``voice_center`` (MIDI note the tune is moved near by octaves; default 52,
-    E3), ``seed``.
+    E3), ``grit`` (the shantyman's rasp, 0..1; default 0.6), ``seed``.
     """
 
     name = "kokoro"
@@ -462,22 +475,25 @@ class KokoroCrewBackend(VocalBackend):
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         transpose = choose_transpose(ctx.shanty, center)
         segs = plan_segments(ctx.shanty, singer.text, transpose)
-        an = ctx.work_dir / "analysis.json"
-        is_major = json.loads(an.read_text()).get("is_major", True) if an.exists() else True
-        scale = scale_for(ctx.shanty, is_major)
+        scale = scale_for(ctx.shanty, ctx.shanty.is_major)
         tonic = ctx.shanty.tonic
         log(f"Singing {len(segs)} phrases: shantyman {lead_voice}, crew of {crew_n} (octave shift {transpose:+d})")
 
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)
-        lead = Singer(voice=lead_voice)
+        grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
+        lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
             people = [lead] if seg.role != "response" else crew_for(crew_n, rng)
             harm = harmony_segment(seg, tonic, scale) if any(p.harmony for p in people) else None
-            norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people))
+            # The crew is several men at once: louder than the shantyman alone
+            # (about 5 dB for six), the way a chorus comes in.
+            norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people)) * len(people) ** 0.33
             for p in people:
                 wav, start = singer.sing(harm if p.harmony and harm else seg, p)
                 wav = _level(wav)
+                if p.grit > 0:
+                    wav = roughen(wav, SR, p.grit, seed=k)
                 a = int(round(start * SR))
                 if a < 0:
                     wav, a = wav[-a:], 0
@@ -497,6 +513,31 @@ class KokoroCrewBackend(VocalBackend):
         write_audio(path, out, ctx.sample_rate)
         (ctx.work_dir / "vocals_credit.txt").write_text("Vocals: Kokoro-82M by hexgrad (Apache-2.0), sung by Shantifier\n")
         return path
+
+
+def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarray:
+    """A shantyman's rasp: drive the voice into soft clipping, add breath
+    noise that follows its loudness, and lift the 2-4 kHz edge.
+
+    Kokoro's voices are clean newsreader voices; a work-song lead is chesty
+    and rough. ``amount`` 0..1 (0.6 by default via the ``grit`` option).
+    """
+    from scipy import signal
+
+    if amount <= 0 or not len(wav):
+        return wav
+    rng = np.random.default_rng(seed)
+    peak = float(np.max(np.abs(wav))) + 1e-9
+    x = wav / peak
+    drive = 1.0 + 3.0 * amount
+    sat = np.tanh(x * drive) / np.tanh(drive)
+    win = max(1, int(0.02 * sr))
+    env = np.sqrt(np.convolve(x**2, np.ones(win) / win, mode="same"))
+    breath = signal.sosfilt(signal.butter(2, [1500, 6000], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.3 * amount
+    edge = signal.sosfilt(signal.butter(2, [2000, 4000], btype="band", fs=sr, output="sos"), sat)
+    y = (1 - 0.7 * amount) * x + 0.7 * amount * sat + breath + 0.6 * amount * edge
+    return (y * peak / (np.max(np.abs(y)) + 1e-9)).astype(np.float32)
 
 
 def _level(wav: np.ndarray, target: float = 0.1) -> np.ndarray:

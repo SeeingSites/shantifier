@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from . import analysis as analysis_mod
 from .arrange import ArrangeOptions, build_arrangement, melody_midi
 from .download import content_id, fetch_audio, is_url, normalize_source, slug_for
-from .lyrics import lines_to_json, read_lyrics_file, shanty_lyric_sheet, transcribe
+from .lyrics import (
+    lines_to_json,
+    read_lyrics_file,
+    shanty_lyric_sheet,
+    sung_lyric_sheet,
+    transcribe,
+)
 from .percussion import render_hits
 from .render import find_soundfont, mix, render_midi, to_mp3
 from .separate import separate, stems_from_dir
@@ -109,7 +115,9 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     # 4. Lyrics
     lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)
 
-    # 5. Shanty plan
+    # 5. Shanty plan (re-timing the original singer needs the original timeline)
+    if opts.vocals == "retime" and opts.transform.shanty_form:
+        opts.transform = replace(opts.transform, shanty_form=False)
     shanty = build_shanty(analysis, lines, opts.transform)
     (work / "shanty.json").write_text(json.dumps(asdict(shanty), indent=1))
     spb = 60.0 / shanty.bpm
@@ -124,9 +132,13 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     title = title_file.read_text().strip() if title_file.exists() else ""
     sheet = None
     if lines:
-        roles = _roles_for_lines(lines, shanty)
         sheet = work / "lyrics_shanty.txt"
-        sheet.write_text(shanty_lyric_sheet(lines, roles, title=(title + " (shanty)") if title else ""))
+        head = (title + " (shanty)") if title else ""
+        if opts.transform.shanty_form and any(p.text for p in shanty.phrases):
+            sheet.write_text(sung_lyric_sheet(shanty.phrases, title=head))
+        else:
+            roles = _roles_for_lines(lines, shanty)
+            sheet.write_text(shanty_lyric_sheet(lines, roles, title=head))
     mel_mid = work / "melody.mid"
     melody_midi(shanty).write(str(mel_mid))
     roles_by_phrase = {p.index: p.role for p in shanty.phrases}
@@ -175,7 +187,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     arrangement = build_arrangement(
         shanty,
         ArrangeOptions(vocals_present=vocal_wav is not None and backend.sings_calls, seed=opts.seed),
-        is_major_hint=analysis.is_major,
+        is_major_hint=shanty.is_major,
     )
     arrangement.midi.write(str(band_mid))
     band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)

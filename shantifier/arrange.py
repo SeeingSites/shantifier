@@ -8,23 +8,25 @@ MuseScore General sounds best):
 
 * **Intro**: the crew stomps alone, then squeezebox, bass and bodhran come
   in on the home chord.
-* **Shantyman lines (calls)**: kept bare, the way a shantyman leads: stomps
-  and a low squeezebox drone, plus a light bodhran after the first chorus.
-  Between lines the fiddle answers with an echo of the end of the line.
-* **Crew lines (responses)**: everyone in: squeezebox "oom-pah" (bass on the
-  beat, chord on the off-eighths), bodhran, tambourine, crew claps, and the
-  squeezebox and fiddle doubling the tune; a tin whistle joins on the last
-  chorus.
-* **Ending**: a held chord with a last stomp and clap.
+* **Shantyman lines (calls)**: lighter, the way a shantyman leads: stomps, a
+  low squeezebox drone, and a quiet version of the groove (soft bass,
+  squeezebox stabs on the off-eighths, a light bodhran), so the jig lilt
+  never drops. Where a line is followed by a rest, the fiddle answers with
+  an echo of the end of the line.
+* **Crew lines (responses and the crew's refrain)**: everyone in:
+  squeezebox "oom-pah" (bass on the beat, chord on the off-eighths),
+  bodhran, tambourine, crew claps, and the squeezebox and fiddle doubling
+  the tune; a tin whistle joins on the last chorus.
+* **Ending**: a held chord with a last stomp, clap and drum stroke.
 
 6/8 is a swinging jig feel (stomp on each dotted-quarter beat, clap on the
 second); 4/4 is the stomp-stomp-clap groove; 3/4 stomps on one and claps on
 two and three. When no vocal backend sings, the fiddle and a "choir aahs"
 crew carry the tune instead.
 
-The stomps and claps are returned as a hit list for
-:mod:`shantifier.percussion`, which synthesises a group of people doing them
-(soundfont claps sound like drum machines).
+The stomps, claps and bodhran strokes are returned as a hit list for
+:mod:`shantifier.percussion`, which synthesises them (soundfont claps sound
+like drum machines, and General MIDI has no frame drum).
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ GM = {
     "choir_aahs": 52,
     "whistle": 78,
 }
-LOW_FLOOR_TOM, LOW_TOM, TAMBOURINE = 41, 45, 54
+TAMBOURINE = 54
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -67,7 +69,7 @@ class Hit:
     """A body-percussion hit for :mod:`shantifier.percussion` (seconds)."""
 
     time: float
-    kind: str  # "stomp" or "clap"
+    kind: str  # "stomp", "clap", "bodhran" (the drum's DUM) or "tip" (its lighter strokes)
     level: float = 1.0
     people: int = 5
 
@@ -172,7 +174,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
     bass = pretty_midi.Instrument(GM["acoustic_bass"], name="Double bass")
     crew_pad = pretty_midi.Instrument(GM["choir_aahs"], name="Crew (aahs)")
     crew_harm = pretty_midi.Instrument(GM["choir_aahs"], name="Crew harmony (aahs)")
-    drums = pretty_midi.Instrument(0, is_drum=True, name="Bodhran and tambourine")
+    drums = pretty_midi.Instrument(0, is_drum=True, name="Tambourine")
 
     bpb = shanty.beats_per_bar
     sub = shanty.subdivision
@@ -206,9 +208,9 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         b0, b1 = n.beat, n.beat + n.length
         if role == "response":
             # With singers the doubling stays under the voices (same notes, same range).
-            under = 16 if opts.vocals_present else 0
-            note(squeeze_tune, n.velocity - 18 - under, n.pitch + acc_shift, b0, b1)
-            note(fiddle, n.velocity - 26 - under, n.pitch + fid_shift, b0, b1)
+            under = 6 if opts.vocals_present else 0
+            note(squeeze_tune, n.velocity - 14 - under, n.pitch + acc_shift, b0, b1)
+            note(fiddle, n.velocity - 16 - under, n.pitch + fid_shift, b0, b1)
             if bar >= final_chorus:
                 note(whistle, n.velocity - 22, n.pitch + whistle_shift, b0, b1)
             if not opts.vocals_present:
@@ -252,7 +254,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                 note(bass, 100, home[0], b0, end)
                 note(fiddle, 78, home[-1] + 12, b0, end)
                 note(drone, 70, home[0] + 12, b0, end)
-                drum(LOW_FLOOR_TOM, 118, b0, 0.3)
+                hit(b0, "bodhran", 1.2, 1)
                 hit(b0, "stomp", 1.25, 7)
                 hit(b0, "clap", 1.1, 7)
             continue
@@ -293,30 +295,36 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                     for p in upper:
                         note(squeeze, 74 if o < 2 else 64, p, s, s + eighth * 0.7)
                 # Bodhran: DUM-da-da (6/8) or DUM-da (4/4) on every beat.
-                drum(LOW_FLOOR_TOM, 104 if down else 90, beat, 0.14)
+                hit(beat, "bodhran", 1.0 if down else 0.85, 1)
                 for o in range(1, sub):
-                    drum(LOW_TOM, 58 + 10 * (o == sub - 1), beat + o * eighth, 0.08)
+                    hit(beat + o * eighth, "tip", 0.55 + 0.25 * (o == sub - 1), 1)
                 if sec == "response":
                     drum(TAMBOURINE, 52, beat + eighth * (sub - 1), 0.08)
             else:
-                # Under the shantyman: a held squeezebox drone, a light bodhran later on.
+                # Under the shantyman: a held squeezebox drone and a light
+                # version of the groove (soft bass, chord stabs on the
+                # off-eighths, a quiet bodhran lilt), so the jig never stops.
                 if down:
                     end = b0 + bpb
                     note(drone, 60, root, b0, end)
                     note(drone, 52, root + 7 if root + 7 < 60 else root - 5, b0, end)
-                    if later:
-                        s = b0 + bpb - eighth
-                        for p in upper:
-                            note(squeeze, 50, p, s, s + eighth * 0.7)
-                if later:
-                    drum(LOW_FLOOR_TOM, 72 if down else 60, beat, 0.1)
+                if not waltz or down:
+                    note(bass, 70 if down else 62, root if b % 2 == 0 else fifth, beat, beat + eighth * 1.5)
+                offs = (0,) if waltz and not down else () if waltz else (1, 2) if six8 else (1,)
+                for o in offs:
+                    s = beat + o * eighth
+                    for p in upper:
+                        note(squeeze, 54 if o < 2 else 46, p, s, s + eighth * 0.6)
+                hit(beat, "bodhran", 0.7 if down else 0.55, 1)
+                for o in range(1, sub):
+                    hit(beat + o * eighth, "tip", 0.3 + 0.15 * (o == sub - 1), 1)
 
     # Channel volume (CC7), pan (CC10) and reverb send (CC91).
     layout = [
-        (squeeze, 118, 44),
-        (squeeze_tune, 104, 44),
+        (squeeze, 124, 44),
+        (squeeze_tune, 112, 44),
         (drone, 96, 64),
-        (fiddle, 106, 88),
+        (fiddle, 116, 88),
         (whistle, 80, 80),
         (bass, 76, 64),
         (crew_pad, 112, 58),

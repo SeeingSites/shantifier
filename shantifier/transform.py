@@ -57,6 +57,10 @@ class TransformOptions:
     intro_beats: int = 8  # four 6/8 bars or two 4/4 bars: stomps, then the band
     outro_bars: int = 2
     syllable_melody: bool = True  # with timed lyrics, give every syllable its own note
+    # Re-lay the lines in shanty form with sung crew answers (see form.py).
+    # Off for backends that re-time the original singer, which need the
+    # original timeline.
+    shanty_form: bool = True
 
 
 def resolve_mode(mode: str, is_major: bool) -> str:
@@ -125,7 +129,41 @@ def choose_bpm(tempo: float, opts: TransformOptions, style: str = "6/8") -> floa
     return float(min(max(tempo, opts.min_bpm), top))
 
 
+def settle_key(analysis: Analysis) -> tuple[int, bool]:
+    """Pick between the detected key and its relative major/minor when the
+    key finder was unsure, by where the tune comes to rest.
+
+    A key profile can't tell C major from A minor well when the backing is
+    sparse; the melody can: phrases end on the home note.
+    """
+    tonic, major = analysis.tonic, analysis.is_major
+    notes = sorted(analysis.notes, key=lambda n: n.start)
+    if analysis.key_confidence >= 0.15 or len(notes) < 8:
+        return tonic, major
+    hist = np.zeros(12)
+    final = np.zeros(12)
+    for k, n in enumerate(notes):
+        hist[n.pitch % 12] += n.end - n.start
+        if k + 1 == len(notes) or notes[k + 1].start - n.end > 0.4:
+            final[n.pitch % 12] += 1.0
+    hist /= hist.sum() + 1e-9
+    final /= final.sum() + 1e-9
+
+    def score(t: int) -> float:
+        return hist[t] + 2.0 * final[t] + 0.5 * hist[(t + 7) % 12]
+
+    other = (tonic + 3) % 12 if not major else (tonic + 9) % 12
+    if score(other) > 1.15 * score(tonic):
+        return other, not major
+    return tonic, major
+
+
 def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOptions) -> Shanty:
+    tonic, is_major = settle_key(analysis)
+    if (tonic, is_major) != (analysis.tonic, analysis.is_major):
+        from dataclasses import replace as _replace
+
+        analysis = _replace(analysis, tonic=tonic, is_major=is_major)
     style = opts.style
     if style not in ("6/8", "4/4"):
         raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
@@ -203,7 +241,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
 
     phrases = split_phrases(placed, lines, step)
     assign_words(placed, lines, phrases)
-    assign_roles(phrases, placed, lines)
+    assign_roles(phrases, placed, lines, answer_verses=not opts.shanty_form)
     for nt in placed:
         on_beat = abs(nt.beat - round(nt.beat)) < 1e-6
         on_bar = on_beat and int(round(nt.beat)) % beats_per_bar == 0
@@ -215,7 +253,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     chords = harmonize(placed, analysis, mode, pmap, beats_per_bar, total, shift, phase, unwarp)
 
     time_map = build_time_map(grid, warp, shift, phase, bpm, analysis.duration, 0.5 if warp is swing else 1.0)
-    return Shanty(
+    shanty = Shanty(
         style=style,
         mode=mode,
         tonic=analysis.tonic,
@@ -228,7 +266,13 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
         chords=chords,
         total_beats=float(total),
         time_map=time_map,
+        is_major=analysis.is_major,
     )
+    if opts.shanty_form:
+        from .form import shape
+
+        shanty = shape(shanty, analysis.is_major, tags=any(n.word for n in placed))
+    return shanty
 
 
 def count_syllables(word: str) -> int:
@@ -432,10 +476,12 @@ def _dist(t: float, a: float, b: float) -> float:
     return 0.0 if a <= t <= b else min(abs(t - a), abs(t - b))
 
 
-def assign_roles(phrases: list[Phrase], notes: list[ScoreNote], lines: list[LyricLine]) -> None:
+def assign_roles(
+    phrases: list[Phrase], notes: list[ScoreNote], lines: list[LyricLine], answer_verses: bool = True
+) -> None:
     if all(p.text for p in phrases) and len(phrases) >= 2:
         fake = [LyricLine(text=p.text, start=0, end=0) for p in phrases]
-        for p, r in zip(phrases, line_roles(fake)):
+        for p, r in zip(phrases, line_roles(fake, answer_verses=answer_verses)):
             p.role = r
         return
     # No lyrics: verses usually share their melody, so melodic repetition

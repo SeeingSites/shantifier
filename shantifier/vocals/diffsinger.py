@@ -387,14 +387,17 @@ def pitch_curve(seg: Segment, t0: float, n_frames: int, frame_s: float, detune_c
         kernel /= kernel.sum()
         padded = np.pad(midi, (win, win), mode="edge")
         midi = np.convolve(padded, kernel, mode="same")[win:-win]
-    rate = 5.3 + (rng.uniform(-0.3, 0.3) if rng is not None else 0.0)
+    rate = 5.3 + (rng.uniform(-0.6, 0.6) if rng is not None else 0.0)
     for n in notes:
         if n.end - n.start < 0.45:
             continue
-        m = (times >= n.start + 0.22) & (times < n.end)
-        tt = times[m] - (n.start + 0.22)
+        # Each singer starts the vibrato at their own moment and phase.
+        delay = 0.22 + (rng.uniform(-0.06, 0.1) if rng is not None else 0.0)
+        phase = rng.uniform(0, 2 * np.pi) if rng is not None else 0.0
+        m = (times >= n.start + delay) & (times < n.end)
+        tt = times[m] - (n.start + delay)
         ramp = np.clip(tt / 0.3, 0, 1)
-        midi[m] += vibrato * ramp * np.sin(2 * np.pi * rate * tt)
+        midi[m] += vibrato * ramp * np.sin(2 * np.pi * rate * tt + phase)
     return midi + detune_cents / 100.0
 
 

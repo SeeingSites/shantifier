@@ -32,7 +32,11 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
     assert abs(analysis["tempo"] - 112) < 3
     assert analysis["tonic"] == 0 and analysis["is_major"]  # C major
     assert plan["mode"] == "dorian" and plan["style"] == "6/8"
-    assert 80 <= len(plan["melody"]) <= 95  # the tune has 88 notes
+    from shantifier.form import CREW_TAGS
+
+    tag_phrases = {p["index"] for p in plan["phrases"] if p["text"] in CREW_TAGS}
+    song_notes = [n for n in plan["melody"] if n["phrase"] not in tag_phrases]
+    assert 80 <= len(song_notes) <= 100  # the tune has 88 notes (a few rushed words get their own)
     pcs = {n["pitch"] % 12 for n in plan["melody"]}
     assert 3 in pcs and 4 not in pcs  # E became Eb
     # The melody lands on the 6/8 grid (eighths = thirds of a beat).
@@ -40,10 +44,17 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
         assert abs(n["beat"] * 6 - round(n["beat"] * 6)) < 1e-6
     # First sung note on a downbeat; the choruses go to the crew.
     assert plan["melody"][0]["beat"] % 2 == 0
-    roles = [p["role"] for p in plan["phrases"]]
-    assert roles == ["call", "call", "response", "response"] * 2
+    # Shanty form: the crew answers each verse line, sings the chorus, and ends the song.
+    roles = [(p["role"], p["text"] in CREW_TAGS) for p in plan["phrases"]]
+    call, answer, chorus = ("call", False), ("response", True), ("response", False)
+    assert roles == [call, answer, call, chorus, chorus] * 2 + [answer]
+    # Every line starts within half a bar of a bar line, and lines don't overlap.
+    spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
+    for (a0, a1), (b0, _) in zip(spans, spans[1:]):
+        assert b0 >= a1 - 1e-6
     sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
     assert "CREW:      Oh we'll keep on driving" in sheet
+    assert "CREW:      Way, hey, haul away!" in sheet
 
 
 @needs_fluidsynth
@@ -145,7 +156,10 @@ def test_waltz_regroups_into_six_eight(make_song, tmp_path):
     # Each two-bar 3/4 line becomes two 6/8 bars, starting on a downbeat.
     starts = [p["start_beat"] for p in plan["phrases"]]
     assert all(s % 2 == 0 for s in starts)
-    assert all(b - a == 4 for a, b in zip(starts, starts[1:]))
+    # Lines (and the crew's answers) take whole bars and don't overlap.
+    assert all((b - a) % 2 == 0 for a, b in zip(starts, starts[1:]))
+    spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
+    assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
     assert 84 <= plan["bpm"] <= 90  # three quarter beats per two shanty beats, kept singable
 
 

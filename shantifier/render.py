@@ -90,18 +90,18 @@ def mix(
     n = max(len(x) for x in stems) + int(1.5 * sr)
     band = fit_length(band, n)
     rb = _rms(band) + 1e-9
-    dry = band * 0.8
+    dry = band * 0.9
     wet_send = band * 0.08
     if perc is not None:
         perc = fit_length(perc, n)
-        perc = perc * (0.62 * rb / (_rms(perc) + 1e-9))
+        perc = perc * (0.5 * rb / (_rms(perc) + 1e-9))
         dry = dry + perc
         wet_send = wet_send + perc * 0.3
     if voc is not None:
         voc = fit_length(voc, n)
-        # A touch of saturation for a rougher, chestier voice.
-        voc = np.tanh(voc * (1.6 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.6)
-        g = (rb / (_rms(voc) + 1e-9)) * 1.4 * (10 ** (vocal_gain_db / 20))
+        # A touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung).
+        voc = np.tanh(voc * (1.3 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.3)
+        g = (rb / (_rms(voc) + 1e-9)) * 1.15 * (10 ** (vocal_gain_db / 20))
         voc = voc * g
         # Let the band step back a little (up to 3 dB) while someone sings, so the words carry.
         env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
@@ -110,7 +110,7 @@ def mix(
         from scipy import signal
 
         sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
-        presence = signal.sosfiltfilt(sos, band * 0.8, axis=0)
+        presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
         dry = (dry - 0.5 * env[:, None] * presence) * (1.0 - 0.25 * env)[:, None] + voc
         wet_send = wet_send + voc * 0.22
     out = dry + room_reverb(wet_send, sr)
@@ -118,7 +118,21 @@ def mix(
     peak = np.abs(out).max()
     if peak > 0:
         out = out * (0.89 / peak)  # -1 dBFS
+    out = _trim_tail(out, sr)
     return write_audio(out_wav, out, sr)
+
+
+def _trim_tail(x: np.ndarray, sr: int, floor_db: float = -60.0, keep: float = 0.4) -> np.ndarray:
+    """Cut trailing silence, keeping a short fade after the last sound."""
+    level = np.max(np.abs(x), axis=1)
+    loud = np.nonzero(level > 10 ** (floor_db / 20))[0]
+    if not len(loud):
+        return x
+    end = min(len(x), loud[-1] + int(keep * sr))
+    y = x[:end].copy()
+    fade = min(len(y), int(keep * sr))
+    y[-fade:] *= np.linspace(1.0, 0.0, fade)[:, None]
+    return y
 
 
 def _stereo(x: np.ndarray) -> np.ndarray:

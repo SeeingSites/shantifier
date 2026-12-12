@@ -33,7 +33,7 @@ def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
     plan = _plan()
     arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
     names = {i.name for i in arr.midi.instruments}
-    assert {"Squeezebox (chords)", "Fiddle", "Double bass", "Bodhran and tambourine", "Squeezebox (drone)"} <= names
+    assert {"Squeezebox (chords)", "Fiddle", "Double bass", "Tambourine", "Squeezebox (drone)"} <= names
     spb = 60 / plan.bpm
     stomps = [h.time for h in arr.hits if h.kind == "stomp"]
     claps = [h.time for h in arr.hits if h.kind == "clap" and h.time < 12 * spb - 0.01]  # outro aside
@@ -50,6 +50,11 @@ def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
     chords = next(i for i in arr.midi.instruments if i.name == "Squeezebox (chords)")
     resp = [n.start for n in chords.notes if 8 * spb <= n.start < 12 * spb]
     assert resp and all(round(((t / spb) % 1) * 3) in (1, 2) for t in resp)
+    # The jig keeps going under the shantyman: bodhran DUM-da-da and light stabs.
+    drum = [h.time / spb for h in arr.hits if h.kind in ("bodhran", "tip") and 4 * spb <= h.time < 8 * spb]
+    assert sorted({round((b % 1) * 3) for b in drum}) == [0, 1, 2]
+    call_stabs = [n for n in chords.notes if 4 * spb <= n.start < 8 * spb]
+    assert call_stabs and max(n.velocity for n in call_stabs) < 70
 
 
 def test_instrumental_arrangement_gives_the_tune_to_fiddle_and_crew():
@@ -57,7 +62,7 @@ def test_instrumental_arrangement_gives_the_tune_to_fiddle_and_crew():
     names = {i.name for i in arr.midi.instruments}
     assert "Crew (aahs)" in names and "Fiddle" in names
     kinds = {h.kind for h in arr.hits}
-    assert kinds == {"stomp", "clap"}
+    assert kinds == {"stomp", "clap", "bodhran", "tip"}
 
 
 def test_crew_percussion_renders_hits(tmp_path):

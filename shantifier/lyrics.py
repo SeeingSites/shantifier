@@ -217,8 +217,24 @@ def shanty_lyric_sheet(lines: list[LyricLine], roles: list[str], title: str = ""
     return "\n".join(out) + "\n"
 
 
-def line_roles(lines: list[LyricLine]) -> list[str]:
-    """'response' for the lines the song repeats most (the hook), else 'call'."""
+def sung_lyric_sheet(phrases, title: str = "") -> str:
+    """The lyrics as they are sung in shanty form: each line with who sings it."""
+    out = [title.upper(), ""] if title else []
+    for p in sorted(phrases, key=lambda p: p.start_beat):
+        if p.text:
+            who = "CREW:     " if p.role == "response" else "SHANTYMAN:"
+            out.append(f"{who} {p.text}")
+    return "\n".join(out) + "\n"
+
+
+def line_roles(lines: list[LyricLine], answer_verses: bool = True) -> list[str]:
+    """'response' for the lines the song repeats most (the hook), else 'call'.
+
+    With ``answer_verses`` (the plain plan) a short hook also hands every
+    second verse line to the crew; in shanty form the crew answers verse
+    lines with its own refrain instead (see form.py), so verses stay with
+    the shantyman.
+    """
     counts = [sum(similar(ln.text, other.text) >= 0.75 for other in lines) for ln in lines]
     top = max(counts, default=1)
     if top >= 2:
@@ -226,10 +242,10 @@ def line_roles(lines: list[LyricLine]) -> list[str]:
     else:
         roles = ["call"] * len(lines)
     frac = roles.count("response") / max(1, len(roles))
-    if frac == 0 or frac > 0.75:
+    if frac > 0.75 or (frac == 0 and answer_verses):
         # Nothing stands out as a hook: alternate, starting with the shantyman.
         roles = ["call" if i % 2 == 0 else "response" for i in range(len(lines))]
-    elif frac < 0.3:
+    elif frac < 0.3 and answer_verses:
         # A short hook leaves the crew silent for most of the song. In the
         # verses, the shantyman sings a line and the crew answers the next.
         run = 0

@@ -10,6 +10,11 @@ together. Each hit here is built from several "people":
 * **clap**: cupped and flat hands: a few millisecond noise bursts band-passed
   around 0.9-2.5 kHz, with a short tail.
 
+* **bodhran** (the frame drum, played by one person): a goatskin "DUM" (a
+  falling tone around 140-95 Hz with a boxy 300 Hz ring) and lighter "da"
+  strokes higher up, each with the stick's slap on top. It sits above the
+  stomps so the two don't blur.
+
 Every person gets their own timing (up to about 25 ms late), level, tone and
 place in the stereo field.
 """
@@ -44,6 +49,20 @@ def _stomp(rng: np.random.Generator, sr: int) -> np.ndarray:
     return out / (np.abs(out).max() + 1e-9)
 
 
+def _bodhran(rng: np.random.Generator, sr: int, accent: bool) -> np.ndarray:
+    n = int((0.3 if accent else 0.16) * sr)
+    t = np.arange(n) / sr
+    f0, f1 = (rng.uniform(135, 150), rng.uniform(92, 100)) if accent else (rng.uniform(190, 215), rng.uniform(150, 165))
+    freq = f1 + (f0 - f1) * np.exp(-t / 0.02)
+    body = np.sin(2 * np.pi * np.cumsum(freq) / sr) * np.exp(-t / (rng.uniform(0.09, 0.12) if accent else 0.045))
+    ring = np.sin(2 * np.pi * rng.uniform(290, 330) * t) * np.exp(-t / 0.03)
+    noise = rng.standard_normal(n)
+    slap = _band(noise, 700, 3000, sr) * np.exp(-t / 0.006)
+    attack = np.minimum(1.0, t / 0.001)
+    out = attack * (body + 0.45 * ring + 0.5 * slap / (np.abs(slap).max() + 1e-9))
+    return out / (np.abs(out).max() + 1e-9)
+
+
 def _clap(rng: np.random.Generator, sr: int) -> np.ndarray:
     n = int(0.2 * sr)
     t = np.arange(n) / sr
@@ -63,7 +82,7 @@ def _clap(rng: np.random.Generator, sr: int) -> np.ndarray:
 
 
 def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed: int = 11) -> Path:
-    """Write a stereo WAV of the crew's stomps and claps.
+    """Write a stereo WAV of the crew's stomps and claps and the bodhran.
 
     ``hits`` is a list of :class:`shantifier.arrange.Hit` (time in seconds).
     """
@@ -73,13 +92,15 @@ def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed
     banks = {
         "stomp": [_stomp(rng, sr) for _ in range(12)],
         "clap": [_clap(rng, sr) for _ in range(16)],
+        "bodhran": [_bodhran(rng, sr, True) for _ in range(6)],
+        "tip": [_bodhran(rng, sr, False) for _ in range(8)],
     }
-    gains = {"stomp": 0.55, "clap": 0.32}
+    gains = {"stomp": 0.55, "clap": 0.32, "bodhran": 0.42, "tip": 0.3}
     for h in hits:
         bank = banks.get(h.kind)
         if not bank:
             continue
-        people = max(1, int(h.people))
+        people = 1 if h.kind in ("bodhran", "tip") else max(1, int(h.people))
         for p in range(people):
             lag = 0.0 if p == 0 else abs(rng.normal(0.0, 0.011))
             start = int((h.time + min(lag, 0.03)) * sr)
@@ -87,7 +108,7 @@ def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed
                 continue
             s = bank[rng.integers(len(bank))]
             g = gains[h.kind] * h.level * rng.uniform(0.6, 1.0) / np.sqrt(people)
-            pan = rng.uniform(-0.75, 0.75)
+            pan = 0.2 if people == 1 else rng.uniform(-0.75, 0.75)
             m = min(len(s), n - start)
             out[start : start + m, 0] += s[:m] * g * np.sqrt(0.5 * (1 - pan))
             out[start : start + m, 1] += s[:m] * g * np.sqrt(0.5 * (1 + pan))
