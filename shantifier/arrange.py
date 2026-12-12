@@ -1,17 +1,36 @@
-"""Stage 6: write the shanty band arrangement as MIDI.
+"""Stage 6: write the shanty band as MIDI, plus the crew's stomps and claps.
 
-Instruments (General MIDI, so any GM soundfont works):
-  - fiddle carries the melody on shantyman (call) phrases
-  - accordion + men's "choir aahs" carry crew (response) phrases, with a
-    harmony line a third below
-  - accordion "squeeze" chords on the off-eighths, bass on the beats
-  - foot stomps, a bodhran-like tom, claps and tambourine on the choruses
+None of the original recording's accompaniment is used: the band is new,
+built from the song's chords, tempo and phrase plan.
+
+How the band is laid out (General MIDI, so any GM soundfont works;
+MuseScore General sounds best):
+
+* **Intro**: the crew stomps alone, then squeezebox, bass and bodhran come
+  in on the home chord.
+* **Shantyman lines (calls)**: kept bare, the way a shantyman leads: stomps
+  and a low squeezebox drone, plus a light bodhran after the first chorus.
+  Between lines the fiddle answers with an echo of the end of the line.
+* **Crew lines (responses)**: everyone in: squeezebox "oom-pah" (bass on the
+  beat, chord on the off-eighths), bodhran, tambourine, crew claps, and the
+  squeezebox and fiddle doubling the tune; a tin whistle joins on the last
+  chorus.
+* **Ending**: a held chord with a last stomp and clap.
+
+6/8 is a swinging jig feel (stomp on each dotted-quarter beat, clap on the
+second); 4/4 is the stomp-stomp-clap groove; 3/4 stomps on one and claps on
+two and three. When no vocal backend sings, the fiddle and a "choir aahs"
+crew carry the tune instead.
+
+The stomps and claps are returned as a hit list for
+:mod:`shantifier.percussion`, which synthesises a group of people doing them
+(soundfont claps sound like drum machines).
 """
 
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pretty_midi
@@ -20,14 +39,13 @@ from .types import Shanty
 
 GM = {
     "accordion": 21,
+    "bandoneon": 23,
     "acoustic_bass": 32,
     "violin": 40,
     "choir_aahs": 52,
-    "tuba": 58,
     "whistle": 78,
-    "banjo": 105,
 }
-KICK, CLAP, LOW_TOM, TAMBOURINE = 36, 39, 41, 54
+LOW_FLOOR_TOM, LOW_TOM, TAMBOURINE = 41, 45, 54
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -42,6 +60,23 @@ class ArrangeOptions:
     vocals_present: bool = False  # a vocal backend sings the calls
     seed: int = 7
     humanize: bool = True
+
+
+@dataclass
+class Hit:
+    """A body-percussion hit for :mod:`shantifier.percussion` (seconds)."""
+
+    time: float
+    kind: str  # "stomp" or "clap"
+    level: float = 1.0
+    people: int = 5
+
+
+@dataclass
+class Arrangement:
+    midi: pretty_midi.PrettyMIDI
+    hits: list[Hit] = field(default_factory=list)
+    sections: list[str] = field(default_factory=list)
 
 
 def scale_for(shanty: Shanty, is_major_hint: bool = True) -> tuple[int, ...]:
@@ -68,108 +103,235 @@ def octave_to(pitches: list[int], centre: int) -> int:
     return int(12 * round((centre - med) / 12))
 
 
-def build_midi(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint: bool = True) -> pretty_midi.PrettyMIDI:
+def bar_sections(shanty: Shanty) -> list[str]:
+    """What each bar is: "intro", "call", "response", "gap" (between lines) or "outro"."""
+    bpb = shanty.beats_per_bar
+    n_bars = int(np.ceil(shanty.total_beats / bpb - 1e-6))
+    first = min((p.start_beat for p in shanty.phrases), default=0.0)
+    last = max((p.end_beat for p in shanty.phrases), default=0.0)
+    out = []
+    for bar in range(n_bars):
+        b0, b1 = bar * bpb, (bar + 1) * bpb
+        if b1 <= first + 1e-6:
+            out.append("intro")
+            continue
+        if b0 >= last - 1e-6:
+            out.append("outro")
+            continue
+        cover = {"call": 0.0, "response": 0.0}
+        for p in shanty.phrases:
+            ov = min(b1, p.end_beat) - max(b0, p.start_beat)
+            if ov > 0:
+                cover["response" if p.role == "response" else "call"] += ov
+        if cover["response"] > 0 and cover["response"] >= 0.5 * cover["call"]:
+            out.append("response")
+        elif cover["call"] > 0:
+            out.append("call")
+        else:
+            out.append("gap")
+    return out
+
+
+def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint: bool = True) -> Arrangement:
     opts = opts or ArrangeOptions()
     rng = random.Random(opts.seed)
     spb = 60.0 / shanty.bpm  # seconds per output beat
+    six8 = shanty.style == "6/8"
+    waltz = shanty.beats_per_bar == 3
     # MIDI tempo counts quarter notes; a 6/8 beat is a dotted quarter.
-    pm = pretty_midi.PrettyMIDI(initial_tempo=shanty.bpm * (1.5 if shanty.style == "6/8" else 1.0))
+    pm = pretty_midi.PrettyMIDI(initial_tempo=shanty.bpm * (1.5 if six8 else 1.0))
     num, den = {"6/8": (6, 8), "4/4": (4, 4), "3/4": (3, 4)}[shanty.style]
     pm.time_signature_changes.append(pretty_midi.TimeSignature(num, den, 0.0))
+    hits: list[Hit] = []
 
     def t(beat: float) -> float:
-        jitter = rng.uniform(-0.006, 0.006) if opts.humanize else 0.0
+        jitter = rng.uniform(-0.007, 0.007) if opts.humanize else 0.0
         return max(0.0, beat * spb + jitter)
 
     def vel(v: float) -> int:
-        j = rng.randint(-5, 5) if opts.humanize else 0
+        j = rng.randint(-6, 6) if opts.humanize else 0
         return int(np.clip(v + j, 1, 127))
 
-    fiddle = pretty_midi.Instrument(GM["violin"], name="Fiddle (shantyman)")
-    squeeze_lead = pretty_midi.Instrument(GM["accordion"], name="Accordion (crew melody)")
-    crew = pretty_midi.Instrument(GM["choir_aahs"], name="Crew (choir aahs)")
-    crew_harm = pretty_midi.Instrument(GM["choir_aahs"], name="Crew harmony")
-    chords = pretty_midi.Instrument(GM["accordion"], name="Accordion chords")
-    bass = pretty_midi.Instrument(GM["acoustic_bass"], name="Bass")
-    drums = pretty_midi.Instrument(0, is_drum=True, name="Stomps and claps")
+    def note(inst, v, p, b0, b1):
+        s = t(b0)
+        inst.notes.append(pretty_midi.Note(vel(v), int(p), s, max(s + 0.05, b1 * spb - 0.012)))
 
-    roles = {p.index: p.role for p in shanty.phrases}
-    pitches = [n.pitch for n in shanty.melody]
-    fid_shift = octave_to(pitches, 74)  # fiddle sings around D5
-    crew_shift = octave_to(pitches, 60)  # men's chorus around C4
-    acc_shift = octave_to(pitches, 67)
-    scale = scale_for(shanty, is_major_hint)
-    call_level = 62 if opts.vocals_present else 0
+    def drum(p, v, beat, length=0.1):
+        s = t(beat)
+        drums.notes.append(pretty_midi.Note(vel(v), p, s, s + length))
 
-    for n in shanty.melody:
-        start, end = t(n.beat), max(t(n.beat) + 0.05, (n.beat + n.length) * spb - 0.01)
-        if roles.get(n.phrase) == "response":
-            crew.notes.append(pretty_midi.Note(vel(n.velocity), n.pitch + crew_shift, start, end))
-            crew_harm.notes.append(
-                pretty_midi.Note(vel(n.velocity - 14), third_below(n.pitch + crew_shift, shanty.tonic, scale), start, end)
-            )
-            squeeze_lead.notes.append(pretty_midi.Note(vel(n.velocity - 6), n.pitch + acc_shift, start, end))
-        else:
-            v = n.velocity - call_level * 0.5 if opts.vocals_present else n.velocity
-            fiddle.notes.append(pretty_midi.Note(vel(v), n.pitch + fid_shift, start, end))
+    def hit(beat, kind, level, people=5):
+        jitter = rng.uniform(-0.006, 0.006) if opts.humanize else 0.0
+        hits.append(Hit(max(0.0, beat * spb + jitter), kind, level, people))
 
-    # Which beats are in a crew phrase (for claps/tambourine).
-    def in_response(beat: float) -> bool:
-        return any(p.role == "response" and p.start_beat - 0.5 <= beat < p.end_beat + 0.5 for p in shanty.phrases)
+    squeeze = pretty_midi.Instrument(GM["accordion"], name="Squeezebox (chords)")
+    squeeze_tune = pretty_midi.Instrument(GM["bandoneon"], name="Squeezebox (tune)")
+    drone = pretty_midi.Instrument(GM["accordion"], name="Squeezebox (drone)")
+    fiddle = pretty_midi.Instrument(GM["violin"], name="Fiddle")
+    whistle = pretty_midi.Instrument(GM["whistle"], name="Tin whistle")
+    bass = pretty_midi.Instrument(GM["acoustic_bass"], name="Double bass")
+    crew_pad = pretty_midi.Instrument(GM["choir_aahs"], name="Crew (aahs)")
+    crew_harm = pretty_midi.Instrument(GM["choir_aahs"], name="Crew harmony (aahs)")
+    drums = pretty_midi.Instrument(0, is_drum=True, name="Bodhran and tambourine")
 
     bpb = shanty.beats_per_bar
     sub = shanty.subdivision
     eighth = 1.0 / sub
-    melody_start = shanty.melody[0].beat
-    last_bar_start = shanty.total_beats - bpb
+    sections = bar_sections(shanty)
+    n_bars = len(sections)
+    roles = {p.index: p.role for p in shanty.phrases}
+    scale = scale_for(shanty, is_major_hint)
+    pitches = [n.pitch for n in shanty.melody]
+    fid_shift = octave_to(pitches, 74)  # fiddle around D5
+    acc_shift = octave_to(pitches, 67)
+    whistle_shift = octave_to(pitches, 81)
+    pad_shift = octave_to(pitches, 60)
+    first_response_bar = next((i for i, s in enumerate(sections) if s == "response"), n_bars)
+    last_response_bar = max((i for i, s in enumerate(sections) if s == "response"), default=-1)
+    # The last chorus: the final run of crew bars (gaps inside it included).
+    final_chorus = last_response_bar
+    while final_chorus > 0 and sections[final_chorus - 1] in ("response", "gap"):
+        final_chorus -= 1
+    if final_chorus < 0:
+        final_chorus = n_bars
+    chord_at = {int(round(b / bpb)): v for b, v in shanty.chords}
+    home = shanty.chords[0][1] if shanty.chords else [36 + shanty.tonic, 48 + shanty.tonic, 52 + shanty.tonic]
+    intro_bars = sum(1 for s in sections if s == "intro")
+    band_in = intro_bars // 2  # stomps alone for the first half of the intro
 
-    for bar_start, voicing in shanty.chords:
-        root, upper = voicing[0], voicing[1:]
+    # ---- the tune: doubled by instruments on crew lines; carried by them when nobody sings
+    for n in shanty.melody:
+        role = roles.get(n.phrase, "call")
+        bar = int(n.beat // bpb)
+        b0, b1 = n.beat, n.beat + n.length
+        if role == "response":
+            note(squeeze_tune, n.velocity - 18, n.pitch + acc_shift, b0, b1)
+            note(fiddle, n.velocity - 26, n.pitch + fid_shift, b0, b1)
+            if bar >= final_chorus:
+                note(whistle, n.velocity - 22, n.pitch + whistle_shift, b0, b1)
+            if not opts.vocals_present:
+                note(crew_pad, n.velocity, n.pitch + pad_shift, b0, b1)
+                note(crew_harm, n.velocity - 14, third_below(n.pitch + pad_shift, shanty.tonic, scale), b0, b1)
+        elif not opts.vocals_present:
+            note(fiddle, n.velocity, n.pitch + fid_shift, b0, b1)
+
+    # ---- fiddle answers: echo the end of each shantyman line in the rest after it
+    if opts.vocals_present:
+        ordered = sorted(shanty.phrases, key=lambda p: p.start_beat)
+        for i, p in enumerate(ordered):
+            if p.role != "call":
+                continue
+            nxt = ordered[i + 1].start_beat if i + 1 < len(ordered) else p.end_beat + 2 * bpb
+            room = min(nxt - p.end_beat - eighth, 2.0 * bpb)
+            tail = [n for n in shanty.melody if n.phrase == p.index][-4:]
+            if room < 1.0 or not tail:
+                continue
+            offset = round((p.end_beat + eighth - tail[0].beat) / eighth) * eighth
+            for n in tail:
+                b0 = n.beat + offset
+                if b0 >= p.end_beat + room:
+                    break
+                note(fiddle, 74, n.pitch + fid_shift, b0, min(b0 + n.length, p.end_beat + room))
+
+    # ---- per bar: squeezebox, bass, bodhran, stomps and claps
+    outro_bar = sections.index("outro") if "outro" in sections else n_bars
+    for bar, sec in enumerate(sections):
+        b0 = bar * bpb
+        voicing = chord_at.get(bar, home)
+        root, upper = voicing[0], list(voicing[1:])
         fifth = root + 7 if root + 7 <= 55 else root - 5
-        final = bar_start >= last_bar_start
-        for b in range(bpb):
-            beat = bar_start + b
-            if final:
-                break
-            waltz = bpb == 3
-            # Bass: root on the bar's first beat, alternating with the fifth
-            # (waltz time: "oom" on beat 1 only).
-            if not waltz or b == 0:
-                bp = root if b % 2 == 0 else fifth
-                blen = eighth * (2 if sub == 3 else 1.6)
-                bass.notes.append(pretty_midi.Note(vel(96 if b == 0 else 84), bp, t(beat), t(beat + blen)))
-            # Accordion squeezes on the off-eighths ("pah-pah" on 2 and 3 in waltz time).
-            offs = (0,) if waltz and b > 0 else () if waltz else (1, 2) if sub == 3 else (1,)
-            for o in offs:
-                s = beat + o * eighth
-                for p in upper:
-                    chords.notes.append(pretty_midi.Note(vel(70 if o < 2 else 62), p, t(s), t(s + eighth * 0.8)))
-            # Stomp on every beat; bodhran pickup on the last eighth.
-            drums.notes.append(pretty_midi.Note(vel(108 if b == 0 else 96), KICK, t(beat), t(beat + 0.1)))
-            drums.notes.append(pretty_midi.Note(vel(52), LOW_TOM, t(beat + (sub - 1) * eighth), t(beat + (sub - 1) * eighth + 0.1)))
-            if beat >= melody_start - bpb and in_response(beat):
-                # Claps on the off-beats of the bar: 2 (6/8), 2 and 4 (4/4), 2 and 3 (3/4).
-                if (b > 0) if waltz else (b % 2 == 1):
-                    drums.notes.append(pretty_midi.Note(vel(100), CLAP, t(beat), t(beat + 0.1)))
-                drums.notes.append(pretty_midi.Note(vel(58), TAMBOURINE, t(beat + eighth * (sub - 1)), t(beat + eighth * sub)))
-        if final:
-            # Big held final chord with the crew, and one last stomp.
-            end = bar_start + bpb
-            for p in upper:
-                chords.notes.append(pretty_midi.Note(vel(84), p, t(bar_start), end * spb))
-                crew.notes.append(pretty_midi.Note(vel(70), p, t(bar_start), end * spb))
-            bass.notes.append(pretty_midi.Note(vel(100), root, t(bar_start), end * spb))
-            drums.notes.append(pretty_midi.Note(vel(120), KICK, t(bar_start), t(bar_start + 0.2)))
-            drums.notes.append(pretty_midi.Note(vel(110), CLAP, t(bar_start), t(bar_start + 0.2)))
+        later = bar > first_response_bar
+        if sec == "outro":
+            if bar == outro_bar:
+                end = shanty.total_beats - 0.25
+                # A held home chord: everyone on it, a last stomp and clap.
+                for p in home[1:]:
+                    note(squeeze, 90, p, b0, end)
+                note(bass, 100, home[0], b0, end)
+                note(fiddle, 78, home[-1] + 12, b0, end)
+                note(drone, 70, home[0] + 12, b0, end)
+                drum(LOW_FLOOR_TOM, 118, b0, 0.3)
+                hit(b0, "stomp", 1.25, 7)
+                hit(b0, "clap", 1.1, 7)
+            continue
 
-    # Channel volume (CC7): the tune on top, bass and squeezebox underneath.
-    # FluidSynth scales roughly by (cc/127)^2, so 90 is about -6 dB.
-    levels = {fiddle: 127, squeeze_lead: 112, crew: 120, crew_harm: 98, chords: 96, bass: 90, drums: 112}
-    for inst, level in levels.items():
+        band = not (sec == "intro" and bar < band_in)
+        full = sec == "response" or (sec == "intro" and band) or (sec == "gap" and later)
+        for b in range(bpb):
+            beat = b0 + b
+            down = b == 0
+            # Stomps and claps from the first bar to the last.
+            if six8:
+                hit(beat, "stomp", 1.0 if down else 0.8)
+                if not down and (full or later):
+                    hit(beat, "clap", 1.0 if full else 0.7)
+            elif waltz:
+                if down:
+                    hit(beat, "stomp", 1.0)
+                elif full or later:
+                    hit(beat, "clap", 0.9 if full else 0.65)
+            else:
+                if b % 2 == 0:
+                    hit(beat, "stomp", 1.0 if down else 0.9)
+                elif full or later:
+                    hit(beat, "clap", 1.0 if full else 0.7)
+                    if full and sec == "response":
+                        hit(beat - 0.5, "stomp", 0.6)  # stomp-stomp-clap
+
+            if not band:
+                continue
+            if full:
+                # Oom-pah: bass on the beat, squeezebox chord on the off-eighths.
+                if not waltz or down:
+                    bp = root if b % 2 == 0 else fifth
+                    note(bass, 94 if down else 84, bp, beat, beat + eighth * (1.8 if six8 else 1.4))
+                offs = (0,) if waltz and not down else () if waltz else (1, 2) if six8 else (1,)
+                for o in offs:
+                    s = beat + o * eighth
+                    for p in upper:
+                        note(squeeze, 74 if o < 2 else 64, p, s, s + eighth * 0.7)
+                # Bodhran: DUM-da-da (6/8) or DUM-da (4/4) on every beat.
+                drum(LOW_FLOOR_TOM, 104 if down else 90, beat, 0.14)
+                for o in range(1, sub):
+                    drum(LOW_TOM, 58 + 10 * (o == sub - 1), beat + o * eighth, 0.08)
+                if sec == "response":
+                    drum(TAMBOURINE, 52, beat + eighth * (sub - 1), 0.08)
+            else:
+                # Under the shantyman: a held squeezebox drone, a light bodhran later on.
+                if down:
+                    end = b0 + bpb
+                    note(drone, 60, root, b0, end)
+                    note(drone, 52, root + 7 if root + 7 < 60 else root - 5, b0, end)
+                    if later:
+                        s = b0 + bpb - eighth
+                        for p in upper:
+                            note(squeeze, 50, p, s, s + eighth * 0.7)
+                if later:
+                    drum(LOW_FLOOR_TOM, 72 if down else 60, beat, 0.1)
+
+    # Channel volume (CC7), pan (CC10) and reverb send (CC91).
+    layout = [
+        (squeeze, 118, 44),
+        (squeeze_tune, 104, 44),
+        (drone, 96, 64),
+        (fiddle, 106, 88),
+        (whistle, 80, 80),
+        (bass, 76, 64),
+        (crew_pad, 112, 58),
+        (crew_harm, 96, 70),
+        (drums, 108, 60),
+    ]
+    for inst, level, pan in layout:
         if inst.notes:
-            inst.control_changes.append(pretty_midi.ControlChange(7, level, 0.0))
+            for num_, val in ((7, level), (10, pan), (91, 30)):
+                inst.control_changes.append(pretty_midi.ControlChange(num_, val, 0.0))
             pm.instruments.append(inst)
-    return pm
+    return Arrangement(pm, sorted(hits, key=lambda h: h.time), sections)
+
+
+def build_midi(shanty: Shanty, opts: ArrangeOptions | None = None, is_major_hint: bool = True) -> pretty_midi.PrettyMIDI:
+    """The band as MIDI, without the body percussion."""
+    return build_arrangement(shanty, opts, is_major_hint).midi
 
 
 def melody_midi(shanty: Shanty) -> pretty_midi.PrettyMIDI:

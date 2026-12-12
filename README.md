@@ -1,6 +1,7 @@
 # Shantifier
 
-Give it a YouTube link, get back the song as a sea shanty.
+Give it a YouTube link or an audio file, get back the song as a sea shanty:
+the same words and tune, sung by a shantyman and crew over a new shanty band.
 
 ```bash
 ./shantify "https://www.youtube.com/watch?v=VIDEO_ID"
@@ -26,8 +27,12 @@ including the soundtrack of a video file.
 
 ## What it does
 
-The goal is a shanty that is still obviously *that song*. The tune stays; the
-feel, the harmony and the band change.
+The goal is a shanty that is still obviously *that song*: the same words on
+the same tune, but sung by a shantyman and his crew over a squeezebox, fiddle
+and stamping feet. Nothing of the original recording is played back by
+default: the song is only used for its melody, chords, key, tempo, phrase
+structure and lyrics. The band is a new arrangement and the singing is a new
+voice.
 
 | Stage | Tool | What happens |
 | --- | --- | --- |
@@ -36,14 +41,15 @@ feel, the harmony and the band change.
 | 3. Analysis | librosa (pYIN, beat tracker, chroma) | Beat grid and bar lines, key, and the sung melody as notes. |
 | 4. Lyrics | faster-whisper | Words with timings, lined up to the melody notes. |
 | 5. Shanty plan | `shantifier/transform.py` | Swing to 6/8 (or stomp in 4/4), move to a modal key, new chords, call and response. |
-| 6. Arrangement | pretty_midi | Fiddle, accordion, men's chorus, bass, stomps and claps as General MIDI. |
-| 7. Vocals | pluggable | None by default; a local DiffSinger voice with `--vocals diffsinger`. See [Vocals](#vocals). |
-| 8. Render | FluidSynth + FluidR3_GM | MIDI to audio, mixed and normalized to WAV and MP3. |
+| 6. Arrangement | pretty_midi, `percussion.py` | A new band: squeezebox, fiddle, double bass, bodhran, tin whistle, and a crew stamping and clapping (synthesised). |
+| 7. Vocals | Kokoro-82M (pluggable) | A shantyman sings the verse lines and a crew of six voices, some in harmony, answers. See [Vocals](#vocals). |
+| 8. Render | FluidSynth + MuseScore General | MIDI to audio; one shared room, a bus compressor, WAV and MP3. |
 
 How the song is changed, and what is kept:
 
 - **Melody kept.** The vocal line's pitches, contour, phrase lengths and hook
-  are kept note for note.
+  are kept. With word-timed lyrics (what Whisper gives), every sung syllable
+  gets its own note, so fast lines aren't crammed onto a few long notes.
 - **Rhythm feel.** Each beat of the original becomes one dotted-quarter beat of
   a swinging 6/8, so straight eighths turn into long-short pairs. `--style 4/4`
   keeps it straight with a stomp-clap groove instead.
@@ -53,15 +59,20 @@ How the song is changed, and what is kept:
   keeps the original. Chords are re-picked from the new mode, steered by the
   melody and by what the original accompaniment was playing.
 - **Call and response.** Lines the song repeats (its chorus or hook) go to the
-  crew: accordion, a men's chorus "aah" and a harmony a third below, with claps
-  and tambourine. Verse lines go to the shantyman, played by the fiddle. The
-  lyric sheet adds short crew answers ("Heave ho, and away!") between verse
-  pairs. Without lyrics, phrases are found from breaths, held notes and bar
-  lines, and alternate between shantyman and crew.
+  crew. When the hook is short, the crew also answers every other verse line,
+  so the shantyman leads and the crew replies all the way through. Without
+  lyrics, phrases are found from breaths, held notes and bar lines, and
+  alternate between shantyman and crew.
+- **The band.** It starts with the crew stamping alone, then the squeezebox,
+  bass and bodhran come in. Under the shantyman it stays bare (a squeezebox
+  drone and the stamping) and the fiddle answers each line; on the crew lines
+  everyone plays: squeezebox oom-pah, bodhran, tambourine, claps, and the
+  squeezebox and fiddle doubling the tune, with a tin whistle on the last
+  chorus. It ends on a held chord and one last stamp.
 - **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
   one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
-- **Tempo.** Taken from the song and kept between 84 and 124 beats per minute
-  so it stays a singable work-song pace; `--tempo` overrides it.
+- **Tempo.** Taken from the song and kept at a work-song pace (at most 112
+  dotted-quarter beats a minute in 6/8, 120 in 4/4); `--tempo` overrides it.
 
 ## Install
 
@@ -82,7 +93,7 @@ Python 3.12 or 3.13, plus system packages:
 
 ```bash
 # Debian/Ubuntu
-sudo apt install ffmpeg fluidsynth fluid-soundfont-gm rubberband-cli
+sudo apt install ffmpeg fluidsynth musescore-general-soundfont-lossless fluid-soundfont-gm rubberband-cli
 # macOS
 brew install ffmpeg fluid-synth rubberband   # and download FluidR3_GM.sf2, pass --soundfont
 ```
@@ -107,10 +118,25 @@ seconds on a GPU. Use `--start 30 --duration 60` to try a minute of a song.
 
 If YouTube downloads start failing, update yt-dlp: `pip install -U "yt-dlp[default,deno]"`.
 
-### Optional: a singing voice
+The MuseScore General soundfont (MIT license) has much better squeezebox,
+fiddle and whistle sounds than FluidR3; Shantifier uses it when it's
+installed. On macOS, download `MuseScore_General.sf2` from MuseScore and pass
+`--soundfont`.
 
-The default shanty is instrumental and needs nothing more. To have a voice
-sing the lyrics (`--vocals diffsinger`), install a DiffSinger voicebank once:
+### The singing voice
+
+The first run downloads the singing voice once, about 350 MB, into
+`~/.cache/shantifier/kokoro/` (or run `./shantify voice install kokoro`
+yourself first). It's [Kokoro-82M](https://github.com/hexgrad/kokoro) by
+hexgrad, an open text-to-speech model under the Apache-2.0 license, which
+Shantifier makes sing (see [Vocals](#vocals)). It comes from the kokoro-onnx
+project's GitHub release and is checked against pinned SHA-256 sums. If the
+download isn't possible the shanty is made instrumental instead;
+`--no-voice-download` skips it.
+
+### Optional: a DiffSinger voicebank
+
+To use a DiffSinger voicebank instead (`--vocals diffsinger`), install one once:
 
 ```bash
 ./shantify voice install chiaki     # Docker or local; same as: shantify-voice install chiaki
@@ -127,8 +153,9 @@ the published checksums. Nothing is added to this repository.
 ```
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--style 6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
-         [--vocals none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
-         [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--crew-size 4] [--voice-center 55] [--ds-steps 20]
+         [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
+         [--lead-voice am_onyx] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
+         [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model small] [--language en] [--demucs-model htdemucs]
          [--soundfont FILE.sf2] [--work-dir DIR] [--force] [--no-mp3]
@@ -148,19 +175,49 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   step caches as `lyrics.json` (timed words). If Whisper is unavailable the shanty is still made, without
   lyrics.
 - The work folder keeps everything in between: `stems/`, `analysis.json`,
-  `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`.
+  `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`,
+  `band.wav`, `crew_percussion.wav`, `vocals_shanty.wav`.
 
 ## Vocals
 
-The singing stage is pluggable. The default needs no account and no extra
-download.
+The singing stage is pluggable. Everything here runs locally, with no
+account.
 
 | `--vocals` | What you hear |
 | --- | --- |
-| `none` (default) | Instrumental shanty. The fiddle sings the shantyman lines; accordion and a men's "aah" chorus sing the crew lines. |
+| `auto` (default) | `kokoro`, or `none` if the voice can't be installed. |
+| `kokoro` | A shantyman (a deep male voice) sings the verse lines; a crew of six other male voices, some a third below in harmony, each slightly off in timing and tuning, sings the crew lines. Fresh singing on the shanty tune: none of the original singer's voice. |
+| `none` | Instrumental shanty. The fiddle sings the shantyman lines; squeezebox, fiddle and a men's "aah" chorus sing the crew lines. |
 | `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
 | `command` | Runs any program you choose, for example a local singing synthesizer, or a script that calls a cloud singing API. |
+
+### How Kokoro sings
+
+Kokoro is a speech model, not a singing model, but inside it works the way a
+singing synthesizer does: it predicts how long each phoneme lasts and a pitch
+and loudness curve, then a decoder turns those into sound. Shantifier adds
+those three as inputs to its ONNX graph (the patched copy stays in the
+cache), and for every line:
+
+1. turns each word into phonemes with espeak-ng and splits them into
+   syllables;
+2. lays the syllables on the tune: consonants just before the beat, the vowel
+   held for the note, glides between notes and a little vibrato on long ones;
+3. asks the model how loud it would say it, and lifts the held vowels so they
+   don't fade;
+4. renders the shantyman once, and the crew once per voice, with the harmony
+   voices a diatonic third below, then spreads them across the stereo field.
+
+The shantyman is the `am_onyx` voice (`--lead-voice` picks another; `a+b`
+blends two) and the tune is moved by octaves near E3 (`--voice-center 52`).
+Songs made with it can be used freely: Kokoro is Apache-2.0. Shantifier still
+writes a credit line to `<output>-credits.txt`.
+
+What it can't do yet: it's a spoken voice made to sing, so held notes are
+steadier than a trained singer's and there's no real belting or grit (the mix
+adds a little saturation). A true singing model with a male English voice
+under an open license would be better; the backend is pluggable for that.
 
 ### Singing voice (DiffSinger)
 
@@ -251,6 +308,14 @@ Other variants: `--minor --transpose 9` (A minor), `--meter 3` (waltz time),
 a drifting tempo and some band bleed in the vocal stem); the tests check the
 melody still comes through note for note.
 
+## Credits and licenses
+
+- Singing voice: [Kokoro-82M](https://github.com/hexgrad/kokoro) by hexgrad,
+  Apache-2.0; ONNX export by [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx).
+  Downloaded at first use, never stored in this repository.
+- Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
+- The stamping and clapping are synthesised by Shantifier; no samples.
+
 ## Tests
 
 ```bash
@@ -260,7 +325,7 @@ pytest
 
 The tests use the generated test song, so they need FluidSynth and a GM
 soundfont, and Rubber Band for the `retime` test. They do not download
-anything and do not need PyTorch. The DiffSinger tests run against a tiny
+anything and do not need PyTorch or the Kokoro model. The DiffSinger tests run against a tiny
 stand-in voicebank in `tests/data/fake_voicebanks/` (its "vocoder" plays sine
 waves, so the tests can check every sung pitch); regenerate it with
 `python tests/fake_voicebank.py`.
@@ -277,10 +342,11 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  arrange.py           General MIDI band arrangement
-  render.py            FluidSynth render and mix
-  vocals/              pluggable singing backends (diffsinger.py, retime.py, command.py)
-  voices.py            shantify-voice: installs DiffSinger voicebanks
+  arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
+  percussion.py        synthesised crew stamping and clapping
+  render.py            FluidSynth render and the mix (room, compressor)
+  vocals/              pluggable singing backends (kokoro.py, diffsinger.py, retime.py, command.py)
+  voices.py            shantify-voice: installs Kokoro and DiffSinger voicebanks
 tools/make_test_song.py
 tests/
 ```

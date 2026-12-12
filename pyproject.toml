@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "shantifier"
 version = "0.1.0"
-description = "Turn a song from a YouTube link into a recognizable sea shanty."
+description = "Turn a song into a sea shanty: new band, new crew singing the words."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -21,8 +21,8 @@ dependencies = [
 download = ["yt-dlp[default,deno]>=2026.1.1"]
 # Stem separation (Demucs) and lyric transcription (faster-whisper).
 ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1"]
-# DiffSinger singing voice (--vocals diffsinger).
-voice = ["onnxruntime>=1.20", "pyyaml>=6", "cmudict>=1.0"]
+# Singing voices: the Kokoro crew (the default once installed) and DiffSinger.
+voice = ["onnxruntime>=1.20", "onnx>=1.16", "kokoro-onnx>=0.4", "pyyaml>=6", "cmudict>=1.0"]
 all = ["shantifier[download,ml,voice]"]
 dev = ["pytest>=8", "shantifier[voice]"]
 

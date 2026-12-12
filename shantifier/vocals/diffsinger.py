@@ -257,6 +257,7 @@ class SyllableSpan:
     syl: Syllable
     start: float  # vowel onset (the note's start)
     end: float
+    word_start: bool = False  # first syllable of a word
 
 
 @dataclass
@@ -304,15 +305,15 @@ def plan_segments(shanty, bank: Voicebank, transpose: int) -> list[Segment]:
         if len(sylls) <= len(run):
             for k, s in enumerate(sylls):
                 end = times[-1][1] if k == len(sylls) - 1 else times[k][1]
-                seg.spans.append(SyllableSpan(s, times[k][0], end))
+                seg.spans.append(SyllableSpan(s, times[k][0], end, word_start=k == 0))
         else:
             for k in range(len(run) - 1):
-                seg.spans.append(SyllableSpan(sylls[k], *times[k]))
+                seg.spans.append(SyllableSpan(sylls[k], *times[k], word_start=k == 0))
             rest = sylls[len(run) - 1 :]
             a, b = times[-1]
             step = (b - a) / len(rest)
             for k, s in enumerate(rest):
-                seg.spans.append(SyllableSpan(s, a + k * step, a + (k + 1) * step))
+                seg.spans.append(SyllableSpan(s, a + k * step, a + (k + 1) * step, word_start=k == 0 and len(run) == 1))
         i = j
     return [segs[k] for k in sorted(segs) if segs[k].spans]
 

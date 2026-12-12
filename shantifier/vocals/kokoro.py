@@ -1,0 +1,515 @@
+"""Built-in shanty crew: a free speech model taught to sing.
+
+Kokoro (82M parameters, Apache-2.0, https://github.com/hexgrad/kokoro) is a
+text-to-speech model whose decoder makes its sound from a pitch curve and
+per-phoneme durations. Shantifier opens those two up: the ONNX graph is
+patched once at install time (``shantify-voice install kokoro``) so the
+durations and the pitch curve become inputs. We then hand it the shanty's
+melody: every vowel is held for exactly its note, consonants keep the length
+the model would speak them with and sit just before the beat, and the pitch
+follows the tune with short glides and vibrato on long notes.
+
+Kokoro ships many speaker styles. The shantyman is one deep male voice; the
+crew is several different male voices singing together, some on the tune and
+some a third below, each slightly off in timing and tuning like real people.
+
+No account, key or terms to accept: the weights are Apache-2.0 and are
+downloaded from the kokoro-onnx project's GitHub releases.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from ..util import log, write_audio
+from .base import VocalBackend, VocalContext
+from .diffsinger import Segment, SungNote, choose_transpose, pitch_curve, plan_segments, shantifier_home
+from .ds_text import Syllable, clean_word
+
+SR = 24000
+FRAME = 600 / SR  # one duration unit (25 ms)
+F0_FRAME = FRAME / 2  # the pitch curve runs at twice the duration rate
+
+VOWELS = set("aeiouæɐɑɒɔəɚɛɜɪʊʌᵻᵊɝɤɨøœɘɵAIOWY")
+DIPHTHONGS = {"eɪ", "aɪ", "oʊ", "aʊ", "ɔɪ", "əʊ", "ɪə", "eə", "ʊə"}
+UNVOICED = set("ptkfθsʃhçxʧʦʨʂɕʔ")
+STRESS = set("ˈˌ")
+LENGTH = "ː"
+GOOD_ONSETS = {
+    "pɹ", "bɹ", "tɹ", "dɹ", "kɹ", "ɡɹ", "fɹ", "θɹ", "ʃɹ", "pl", "bl", "kl", "ɡl", "fl", "sl",
+    "sp", "st", "sk", "sm", "sn", "sw", "tw", "kw", "dw", "pj", "bj", "kj", "fj", "mj", "hj",
+}  # fmt: skip
+FILLER = Syllable(["l"], "ɑː", [])
+
+# Male speakers in Kokoro v1.0. The first is the shantyman.
+LEAD_VOICE = "am_onyx"
+CREW_VOICES = ["am_michael", "bm_george", "am_fenrir", "bm_lewis", "am_eric", "am_adam", "bm_daniel", "am_liam", "am_echo"]
+
+
+def kokoro_dir() -> Path:
+    return Path(os.environ.get("SHANTIFIER_KOKORO") or shantifier_home() / "kokoro")
+
+
+def kokoro_installed(root: Path | None = None) -> bool:
+    root = root or kokoro_dir()
+    return (root / "voices-v1.0.bin").exists() and (
+        (root / "kokoro-sing.onnx").exists() or (root / "kokoro-v1.0.onnx").exists()
+    )
+
+
+def patch_model(src: Path, dst: Path) -> Path:
+    """Expose Kokoro's per-phoneme durations and pitch curve as graph inputs.
+
+    Inputs added: ``durations`` [1, tokens] (frames of 25 ms), ``f0``
+    [1, 2 * frames] (Hz) and ``energy`` [1, 2 * frames]. Outputs added: the
+    model's own ``pred_dur``, ``pred_f0`` and ``pred_n`` (its energy curve).
+    """
+    import onnx
+    from onnx import TensorProto, helper
+
+    model = onnx.load(str(src))
+    g = model.graph
+    names = {n.name: n for n in g.node}
+    cast, unsq = names.get("/encoder/Cast"), names.get("/decoder/decoder/Unsqueeze")
+    unsq_n = names.get("/decoder/decoder/Unsqueeze_1")
+    if cast is None or unsq is None or unsq_n is None or cast.input[0] != "/encoder/Clip_output_0":
+        raise RuntimeError(f"{src} is not the Kokoro v1.0 ONNX graph this patch expects")
+    g.input.extend(
+        [
+            helper.make_tensor_value_info("durations", TensorProto.FLOAT, [1, "n_tokens"]),
+            helper.make_tensor_value_info("f0", TensorProto.FLOAT, [1, "n_f0"]),
+            helper.make_tensor_value_info("energy", TensorProto.FLOAT, [1, "n_f0"]),
+        ]
+    )
+    cast.input[0] = "durations"
+    unsq.input[0] = "f0"
+    unsq_n.input[0] = "energy"
+    for name, out in [
+        ("/encoder/Clip_output_0", "pred_dur"),
+        ("/encoder/Reshape_output_0", "pred_f0"),
+        ("/encoder/Reshape_1_output_0", "pred_n"),
+    ]:
+        g.node.append(helper.make_node("Identity", [name], [out]))
+        g.output.append(helper.make_tensor_value_info(out, TensorProto.FLOAT, None))
+    tmp = dst.with_suffix(".tmp")
+    onnx.save(model, str(tmp))
+    tmp.replace(dst)
+    return dst
+
+
+# ------------------------------------------------------------------ text
+@lru_cache(maxsize=1)
+def _tokenizer():
+    from kokoro_onnx.tokenizer import Tokenizer
+
+    return Tokenizer()
+
+
+@lru_cache(maxsize=4096)
+def word_ipa(word: str, lang: str = "en-us") -> str:
+    w = clean_word(word)
+    if not w:
+        return ""
+    tk = _tokenizer()
+    ipa = tk.phonemize(w, lang).strip()
+    return "".join(ch for ch in ipa if ch in tk.vocab and ch != " ")
+
+
+def syllabify_ipa(ipa: str) -> list[Syllable]:
+    """Split one word's IPA into syllables (onset, nucleus, coda)."""
+    chars = list(ipa)
+    nuclei: list[tuple[int, int]] = []
+    i = 0
+    while i < len(chars):
+        if chars[i] in VOWELS:
+            j = i + 1
+            if j < len(chars) and chars[j] == LENGTH:
+                j += 1
+            elif j < len(chars) and chars[i] + chars[j] in DIPHTHONGS:
+                j += 1
+            nuclei.append((i, j))
+            i = j
+        else:
+            i += 1
+    if not nuclei:
+        return []
+    sylls: list[Syllable] = []
+    prev_end = 0
+    for k, (a, b) in enumerate(nuclei):
+        cluster = chars[prev_end:a]
+        if k == 0:
+            onset, coda_prev = cluster, []
+        else:
+            cons = [c for c in cluster if c not in STRESS]
+            stress = [c for c in cluster if c in STRESS]
+            take = 0 if not cons else 1
+            if len(cons) >= 2 and "".join(cons[-2:]) in GOOD_ONSETS:
+                take = 2
+            onset = stress + cons[len(cons) - take :]
+            coda_prev = cons[: len(cons) - take]
+        if sylls:
+            sylls[-1].coda.extend(coda_prev)
+        sylls.append(Syllable(list(onset), "".join(chars[a:b]), []))
+        prev_end = b
+    sylls[-1].coda.extend(chars[prev_end:])
+    return sylls
+
+
+class KokoroText:
+    """The word-to-syllable interface :func:`plan_segments` expects."""
+
+    def __init__(self, lang: str = "en-us"):
+        self.lang = lang
+
+    def word_syllables(self, text: str) -> list[Syllable]:
+        out: list[Syllable] = []
+        for w in text.split():
+            out.extend(syllabify_ipa(word_ipa(w, self.lang)))
+        return out
+
+    def filler(self) -> Syllable:
+        return Syllable(list(FILLER.onset), FILLER.vowel, [])
+
+
+# ------------------------------------------------------------------ model
+@dataclass
+class Singer:
+    """One person in the crew."""
+
+    voice: str
+    harmony: bool = False  # sings a third below the tune
+    octave: int = 0  # semitones (0 or -12)
+    detune_cents: float = 0.0
+    delay: float = 0.0  # seconds late
+    gain: float = 1.0
+    pan: float = 0.0  # -1 left .. 1 right
+
+
+class KokoroSinger:
+    def __init__(self, root: Path | None = None, threads: int | None = None):
+        import onnxruntime as ort
+
+        self.root = root or kokoro_dir()
+        sing = self.root / "kokoro-sing.onnx"
+        if not sing.exists():
+            base = self.root / "kokoro-v1.0.onnx"
+            if not base.exists():
+                raise FileNotFoundError(
+                    f"No Kokoro model in {self.root}. Install it with:  shantify-voice install kokoro"
+                )
+            log("Preparing the Kokoro model for singing (one time)")
+            patch_model(base, sing)
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        if threads:
+            so.intra_op_num_threads = threads
+        self.session = ort.InferenceSession(str(sing), so, providers=["CPUExecutionProvider"])
+        self.voices = dict(np.load(self.root / "voices-v1.0.bin"))
+        self.vocab = _tokenizer().vocab
+        self.text = KokoroText()
+        self.space = self.vocab[" "]
+
+    def style(self, voice: str, n_tokens: int) -> np.ndarray:
+        names = voice.split("+")
+        packs = [self.voices[v] for v in names]
+        idx = min(max(n_tokens, 1), len(packs[0]) - 1)
+        return np.mean([p[idx] for p in packs], axis=0).reshape(1, 256).astype(np.float32)
+
+    def _run(self, ids: list[int], style: np.ndarray, durations: np.ndarray, f0: np.ndarray, energy=None):
+        if energy is None:
+            energy = np.zeros_like(f0)
+        return self.session.run(
+            None,
+            {
+                "tokens": np.array([ids], dtype=np.int64),
+                "style": style,
+                "speed": np.ones(1, dtype=np.float32),
+                "durations": durations.reshape(1, -1).astype(np.float32),
+                "f0": f0.reshape(1, -1).astype(np.float32),
+                "energy": np.asarray(energy).reshape(1, -1).astype(np.float32),
+            },
+        )
+
+    def natural_durations(self, ids: list[int], style: np.ndarray) -> np.ndarray:
+        n = len(ids)
+        out = self._run(ids, style, np.ones(n), np.zeros(2 * n))
+        return np.asarray(out[1]).reshape(-1)
+
+    def sing(self, seg: Segment, singer: Singer) -> tuple[np.ndarray, float]:
+        """Sing one phrase. Returns (audio at 24 kHz, start time in seconds)."""
+        groups = self._layout(seg)
+        tokens = [tk for g in groups for part in ("pre", "nuc", "coda") for tk in g[part]]
+        ids = [0] + [self.vocab[t] for t, _ in tokens] + [0]
+        style = self.style(singer.voice, len(ids) - 2)
+        nat = self.natural_durations(ids, style)[1:-1] * FRAME  # seconds, per token
+        ends, t0 = self._timeline(seg, groups, nat)
+        # Seconds -> whole frames, rounding the boundaries so nothing drifts.
+        bounds = np.round((np.array(ends) - t0) / FRAME).astype(int)
+        lead_in, tail = 2, 6
+        durs = np.diff(np.concatenate([[0], bounds])).clip(0)
+        tokens, durs = self._split_long(tokens, durs)
+        ids = [0] + [self.vocab[t] for t, _ in tokens] + [0]
+        durs = np.concatenate([[lead_in], durs, [tail]]).astype(np.float32)
+        total = int(durs.sum())
+        start = t0 - lead_in * FRAME
+        f0, sung = self._f0(seg, tokens, durs, start, total, singer)
+        # The model's own loudness curve fades over a long phrase, as speech
+        # does; a singer holds the tone, so lift the vowels to an even level.
+        pred_n = np.asarray(self._run(ids, style, durs, f0)[3]).reshape(-1)[: len(f0)]
+        energy = self._energy(pred_n, sung)
+        audio = np.asarray(self._run(ids, style, durs, f0, energy)[0]).reshape(-1)
+        return audio.astype(np.float32), start + singer.delay
+
+    max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "8"))
+
+    def _split_long(self, tokens, durs):
+        """Kokoro fades out a single phoneme held much longer than speech ever
+        holds one, so a long vowel is sung as a run of the same vowel."""
+        if self.max_hold <= 0:
+            return tokens, durs
+        out_t, out_d = [], []
+        for tk, d in zip(tokens, durs):
+            if tk[1] == "vowel" and d > self.max_hold:
+                n = int(np.ceil(d / self.max_hold))
+                parts = np.diff(np.round(np.linspace(0, d, n + 1)).astype(int))
+                for p in parts:
+                    out_t.append(tk)
+                    out_d.append(p)
+            else:
+                out_t.append(tk)
+                out_d.append(d)
+        return out_t, np.array(out_d)
+
+    # -- layout -----------------------------------------------------------
+    def _layout(self, seg: Segment) -> list[dict[str, list[tuple[str, str]]]]:
+        """Tokens per syllable: ``pre`` (word gap, stress, onset), ``nuc`` (vowel), ``coda``."""
+        groups = []
+        for k, sp in enumerate(seg.spans):
+            pre: list[tuple[str, str]] = []
+            if sp.word_start and k > 0:
+                pre.append((" ", "space"))
+            pre += [(c, "stress" if c in STRESS else "onset") for c in sp.syl.onset]
+            v = sp.syl.vowel
+            nuc = [(v[0], "vowel")] + [(c, "length" if c == LENGTH else "glide") for c in v[1:]]
+            coda = [(c, "stress" if c in STRESS else "coda") for c in sp.syl.coda]
+            keep = lambda xs: [(t, kind) for t, kind in xs if t in self.vocab]  # noqa: E731
+            groups.append({"pre": keep(pre), "nuc": keep(nuc) or [("ə", "vowel")], "coda": keep(coda)})
+        return groups
+
+    @staticmethod
+    def _timeline(seg: Segment, groups, nat) -> tuple[list[float], float]:
+        """End time (seconds) of every token, and the phrase's start time.
+
+        Vowels start on their note and hold until the next syllable's
+        consonants (or the note's end); onset consonants take the length the
+        model would speak them with and sit just before the beat.
+        """
+        spans = seg.spans
+        idx = 0
+        want_on, want_coda = [], []
+        for g in groups:
+            w = []
+            for t, kind in g["pre"]:
+                w.append(float(np.clip(nat[idx], 0.035, 0.12)) if kind == "onset" else 0.0)
+                idx += 1
+            idx += len(g["nuc"])
+            c = []
+            for t, kind in g["coda"]:
+                c.append(float(np.clip(nat[idx], 0.035, 0.10)) if kind == "coda" else 0.0)
+                idx += 1
+            want_on.append(w)
+            want_coda.append(c)
+        ends: list[float] = []
+        t0 = spans[0].start - sum(want_on[0]) - 0.05
+        cursor = t0
+        for s, (sp, g) in enumerate(zip(spans, groups)):
+            w = want_on[s]
+            need = sum(w)
+            v_start = max(sp.start, cursor + 0.02 * len(w))
+            on_start = v_start - need
+            if on_start < cursor:  # not enough room: squeeze the consonants
+                scale = (v_start - cursor) / need if need > 0 else 1.0
+                w = [x * scale for x in w]
+                on_start = cursor
+            gap = on_start - cursor
+            t = cursor
+            for (tok, kind), x in zip(g["pre"], w):
+                if kind == "space" and gap > 0:
+                    x, gap = x + gap, 0.0  # a rest between words becomes the word gap
+                t += x
+                ends.append(t)
+            if gap > 0:  # rest inside a word: stretch the last onset token
+                t += gap
+                if g["pre"]:
+                    ends[-1] = t
+            t = max(t, v_start)
+            if not g["pre"] and ends:
+                ends[-1] = max(ends[-1], t)  # stretch whatever came before up to the beat
+            if s + 1 < len(spans):
+                nxt = spans[s + 1].start - sum(want_on[s + 1])
+                region_end = min(sp.end, nxt)
+            else:
+                region_end = sp.end
+            region_end = max(region_end, t + 0.08)
+            c = want_coda[s]
+            coda_len = min(sum(c), 0.45 * (region_end - t))
+            v_len = region_end - coda_len - t
+            parts = np.array([1.0 if kind == "vowel" else 0.2 if kind == "glide" else 0.15 for _, kind in g["nuc"]])
+            parts = parts / parts.sum()
+            if len(parts) > 1:  # keep offglides short on long notes, like singers do
+                glide = min(0.12, v_len * (1 - parts[0])) if v_len > 0 else 0.0
+                parts = np.array([1.0 - glide / v_len] + [glide / v_len / (len(parts) - 1)] * (len(parts) - 1))
+            for p in parts:
+                t += v_len * p
+                ends.append(t)
+            cs = coda_len / sum(c) if sum(c) > 0 else 0.0
+            for x in c:
+                t += x * cs
+                ends.append(t)
+            cursor = t
+        return list(np.maximum.accumulate(np.array(ends))), t0
+
+    def _f0(self, seg: Segment, tokens, durs: np.ndarray, start: float, total: int, singer: Singer) -> np.ndarray:
+        n = 2 * total
+        notes = seg.notes
+        if singer.harmony or singer.octave:
+            notes = [replace(nt, pitch=nt.pitch + singer.octave) for nt in seg.notes]
+        midi = pitch_curve(Segment(seg.role, notes, seg.spans), start, n, F0_FRAME, singer.detune_cents)
+        hz = 440.0 * 2 ** ((midi - 69) / 12)
+        voiced = np.zeros(n, dtype=bool)
+        sung = np.zeros(n, dtype=bool)
+        pos = int(durs[0])
+        for (tok, kind), d in zip(tokens, durs[1:-1]):
+            d = int(d)
+            if kind in ("vowel", "glide", "length"):
+                sung[2 * pos : 2 * (pos + d)] = True
+            if kind in ("vowel", "glide", "length") or (kind in ("onset", "coda") and tok not in UNVOICED):
+                voiced[2 * pos : 2 * (pos + d)] = True
+            pos += d
+        return np.where(voiced, hz, 0.0), sung
+
+    @staticmethod
+    def _energy(pred_n: np.ndarray, sung: np.ndarray) -> np.ndarray:
+        n = pred_n.astype(np.float64).copy()
+        if not sung.any():
+            return n
+        floor = float(np.percentile(n[sung], 80))
+        lifted = np.where(sung, np.maximum(n, floor), n)
+        k = np.hanning(9)
+        k /= k.sum()
+        return np.convolve(np.pad(lifted, 4, mode="edge"), k, mode="valid")
+
+
+# ------------------------------------------------------------------ backend
+def harmony_segment(seg: Segment, tonic: int, scale: tuple[int, ...]) -> Segment:
+    from ..arrange import third_below
+
+    notes = [SungNote(n.start, n.end, third_below(int(round(n.pitch)), tonic, scale)) for n in seg.notes]
+    return Segment(seg.role, notes, seg.spans)
+
+
+def crew_for(n: int, rng: np.random.Generator, harmony: bool = True) -> list[Singer]:
+    voices = CREW_VOICES[:]
+    rng.shuffle(voices)
+    crew = []
+    for k in range(n):
+        crew.append(
+            Singer(
+                voice=voices[k % len(voices)],
+                harmony=harmony and k % 3 == 2,
+                detune_cents=float(rng.uniform(-12, 12)),
+                delay=float(rng.uniform(0.0, 0.035)),
+                gain=float(rng.uniform(0.75, 1.0)),
+                pan=float(np.clip((k - (n - 1) / 2) / max(1, n / 2), -0.9, 0.9)),
+            )
+        )
+    return crew
+
+
+class KokoroCrewBackend(VocalBackend):
+    """Shantyman and crew sung by Kokoro's male voices (the default).
+
+    Options: ``lead_voice`` (Kokoro speaker for the shantyman; ``a+b`` blends
+    two), ``crew_size`` (singers on the crew lines; default 6),
+    ``voice_center`` (MIDI note the tune is moved near by octaves; default 52,
+    E3), ``seed``.
+    """
+
+    name = "kokoro"
+    stereo = True
+
+    def render(self, ctx: VocalContext) -> Path | None:
+        from ..arrange import scale_for
+
+        opts = {**ctx.options, **self.options}
+        singer = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
+        lead_voice = opts.get("lead_voice") or LEAD_VOICE
+        crew_n = int(opts.get("crew_size") or 6)
+        center = float(opts.get("voice_center") or 52)
+        rng = np.random.default_rng(int(opts.get("seed") or 7))
+        transpose = choose_transpose(ctx.shanty, center)
+        segs = plan_segments(ctx.shanty, singer.text, transpose)
+        an = ctx.work_dir / "analysis.json"
+        is_major = json.loads(an.read_text()).get("is_major", True) if an.exists() else True
+        scale = scale_for(ctx.shanty, is_major)
+        tonic = ctx.shanty.tonic
+        log(f"Singing {len(segs)} phrases: shantyman {lead_voice}, crew of {crew_n} (octave shift {transpose:+d})")
+
+        total = int((ctx.total_seconds + 1.0) * SR)
+        out = np.zeros((total, 2), dtype=np.float32)
+        lead = Singer(voice=lead_voice)
+        for k, seg in enumerate(segs):
+            people = [lead] if seg.role != "response" else crew_for(crew_n, rng)
+            harm = harmony_segment(seg, tonic, scale) if any(p.harmony for p in people) else None
+            norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people))
+            for p in people:
+                wav, start = singer.sing(harm if p.harmony and harm else seg, p)
+                wav = _level(wav)
+                a = int(round(start * SR))
+                if a < 0:
+                    wav, a = wav[-a:], 0
+                b = min(total, a + len(wav))
+                if b <= a:
+                    continue
+                left, right = np.cos((p.pan + 1) * np.pi / 4), np.sin((p.pan + 1) * np.pi / 4)
+                g = p.gain * norm * np.sqrt(2)
+                out[a:b, 0] += wav[: b - a] * g * left
+                out[a:b, 1] += wav[: b - a] * g * right
+            log(f"  phrase {k + 1}/{len(segs)} ({seg.role}, {len(people)} voice{'s' if len(people) > 1 else ''})")
+        out = _to_rate(out, SR, ctx.sample_rate)
+        peak = float(np.max(np.abs(out))) if out.size else 0.0
+        if peak > 0.98:
+            out *= 0.98 / peak
+        path = ctx.work_dir / "vocals_shanty.wav"
+        write_audio(path, out, ctx.sample_rate)
+        (ctx.work_dir / "vocals_credit.txt").write_text("Vocals: Kokoro-82M by hexgrad (Apache-2.0), sung by Shantifier\n")
+        return path
+
+
+def _level(wav: np.ndarray, target: float = 0.1) -> np.ndarray:
+    """Even out each phrase's loudness (RMS of its voiced part)."""
+    frame = 1024
+    n = len(wav) // frame
+    if n == 0:
+        return wav
+    e = np.sqrt(np.mean(wav[: n * frame].reshape(n, frame) ** 2, axis=1))
+    loud = e[e > 0.25 * e.max()] if e.max() > 0 else e
+    rms = float(np.mean(loud)) if loud.size else 0.0
+    return wav * (target / rms) if rms > 1e-6 else wav
+
+
+def _to_rate(x: np.ndarray, src: int, dst: int) -> np.ndarray:
+    if src == dst:
+        return x
+    from math import gcd
+
+    from scipy.signal import resample_poly
+
+    g = gcd(src, dst)
+    return resample_poly(x, dst // g, src // g, axis=0).astype(np.float32)

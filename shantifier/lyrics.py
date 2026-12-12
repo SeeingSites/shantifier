@@ -78,6 +78,7 @@ def split_long_lines(lines: list[LyricLine], max_words: int = 9) -> list[LyricLi
     return out
 
 
+_WORD_STAMP = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>")
 _LRC = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 
 
@@ -116,13 +117,38 @@ def read_lyrics_file(path: Path, duration: float) -> list[LyricLine]:
         timed.sort()
         for i, (t, body) in enumerate(timed):
             end = timed[i + 1][0] if i + 1 < len(timed) else min(duration, t + 4.0)
-            if body:
+            if _WORD_STAMP.search(body):
+                line = _line_with_word_stamps(body, t, end)
+                if line.words:
+                    lines.append(line)
+            elif body:
                 lines.append(_line_with_even_words(body, t, end))
     elif plain:
         step = duration / len(plain)
         for i, body in enumerate(plain):
             lines.append(_line_with_even_words(body, i * step, (i + 1) * step))
     return lines
+
+
+def _line_with_word_stamps(body: str, start: float, end: float) -> LyricLine:
+    """Enhanced ("karaoke") LRC: ``<mm:ss.xx>word <mm:ss.xx>word ... <mm:ss.xx>``."""
+    parts = _WORD_STAMP.split(body)
+    # parts: [before, m, s, text, m, s, text, ...]
+    stamps, texts = [], []
+    for k in range(1, len(parts) - 1, 3):
+        stamps.append(int(parts[k]) * 60 + float(parts[k + 1]))
+        texts.append(parts[k + 2].strip())
+    words = []
+    for k, (t, w) in enumerate(zip(stamps, texts)):
+        if not w:
+            continue
+        nxt = stamps[k + 1] if k + 1 < len(stamps) else max(t + 0.3, min(end, t + 1.0))
+        for j, tok in enumerate(w.split()):  # several words under one stamp share its time
+            n = len(w.split())
+            words.append(Word(tok, t + (nxt - t) * j / n, t + (nxt - t) * (j + 1) / n))
+    text = " ".join(w.text for w in words)
+    line_end = words[-1].end if words else end
+    return LyricLine(text=text, start=words[0].start if words else start, end=line_end, words=words)
 
 
 def _line_with_even_words(text: str, start: float, end: float) -> LyricLine:
@@ -203,4 +229,12 @@ def line_roles(lines: list[LyricLine]) -> list[str]:
     if frac == 0 or frac > 0.75:
         # Nothing stands out as a hook: alternate, starting with the shantyman.
         roles = ["call" if i % 2 == 0 else "response" for i in range(len(lines))]
+    elif frac < 0.3:
+        # A short hook leaves the crew silent for most of the song. In the
+        # verses, the shantyman sings a line and the crew answers the next.
+        run = 0
+        for i, r in enumerate(roles):
+            run = run + 1 if r == "call" else 0
+            if r == "call" and run % 2 == 0:
+                roles[i] = "response"
     return roles
