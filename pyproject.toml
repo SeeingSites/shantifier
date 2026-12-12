@@ -21,11 +21,14 @@ dependencies = [
 download = ["yt-dlp[default,deno]>=2026.1.1"]
 # Stem separation (Demucs) and lyric transcription (faster-whisper).
 ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1"]
-all = ["shantifier[download,ml]"]
-dev = ["pytest>=8"]
+# DiffSinger singing voice (--vocals diffsinger).
+voice = ["onnxruntime>=1.20", "pyyaml>=6", "cmudict>=1.0"]
+all = ["shantifier[download,ml,voice]"]
+dev = ["pytest>=8", "shantifier[voice]"]
 
 [project.scripts]
 shantify = "shantifier.cli:main"
+shantify-voice = "shantifier.voices:main"
 
 [tool.setuptools.packages.find]
 include = ["shantifier*"]

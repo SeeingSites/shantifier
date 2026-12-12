@@ -19,7 +19,7 @@ COPY shantifier ./shantifier
 COPY tools ./tools
 RUN pip install --no-cache-dir --no-deps .
 
-ENV SHANTIFIER_SOUNDFONT=/usr/share/sounds/sf2/FluidR3_GM.sf2 \
+ENV SHANTIFIER_SOUNDFONT=/usr/share/sounds/sf2/FluidR3_GM.sf2 SHANTIFIER_HOME=/cache \
     XDG_CACHE_HOME=/cache TORCH_HOME=/cache/torch HF_HOME=/cache/huggingface NUMBA_CACHE_DIR=/cache/numba
 WORKDIR /work
 ENTRYPOINT ["shantify"]

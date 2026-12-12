@@ -36,6 +36,7 @@ class PipelineOptions:
     transform: TransformOptions = field(default_factory=TransformOptions)
     vocals: str = "none"
     vocal_cmd: str | None = None
+    vocal_options: dict = field(default_factory=dict)
     vocal_gain_db: float = 0.0
     soundfont: str | None = None
     mp3: bool = True
@@ -135,6 +136,8 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     # 7. Vocals
     total_seconds = shanty.total_beats * spb + 2.5
     backend = get_backend(opts.vocals, vocal_cmd=opts.vocal_cmd)
+    credit = work / "vocals_credit.txt"
+    credit.unlink(missing_ok=True)
     vocal_wav = backend.render(
         VocalContext(
             shanty=shanty,
@@ -145,7 +148,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
             original_vocals=stems["vocals"],
             sample_rate=SAMPLE_RATE,
             total_seconds=total_seconds,
-            options={"vocal_cmd": opts.vocal_cmd},
+            options={"vocal_cmd": opts.vocal_cmd, **opts.vocal_options},
         )
     )
 
@@ -165,6 +168,10 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     if opts.mp3:
         mp3 = to_mp3(final, final.with_suffix(".mp3"))
         log(f"Wrote {mp3}")
+    if credit.exists():
+        cred_out = final.with_name(final.stem + "-credits.txt")
+        cred_out.write_text(credit.read_text())
+        log(f"Credit for the singing voice: {credit.read_text().strip()} (see {cred_out})")
     if sheet:
         lyr_out = final.with_name(final.stem + "-lyrics.txt")
         lyr_out.write_text(sheet.read_text())

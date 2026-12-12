@@ -46,9 +46,15 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--vocals",
         default="none",
-        help="vocal backend: none (instrumental), retime (original singer on the shanty groove), "
-        "command (external program), or module.path:ClassName",
+        help="vocal backend: none (instrumental), diffsinger (a local DiffSinger voice sings the lyrics), "
+        "retime (original singer on the shanty groove), command (external program), or module.path:ClassName",
     )
+    g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
+    g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
+    g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")
+    g.add_argument("--crew-size", type=int, default=4, help="DiffSinger: voices singing the crew lines")
+    g.add_argument("--voice-center", type=float, default=55, help="DiffSinger: MIDI note the tune is moved near (by octaves)")
+    g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
     g.add_argument("--soundfont", help="General MIDI .sf2 soundfont (default: system FluidR3_GM)")
@@ -79,6 +85,15 @@ def main(argv: list[str] | None = None) -> int:
         transform=TransformOptions(style=args.style, mode=args.mode, bpm=args.tempo),
         vocals=args.vocals,
         vocal_cmd=args.vocal_cmd,
+        vocal_options={
+            "voicebank": args.voicebank,
+            "vocoder": args.vocoder,
+            "voice_depth": args.voice_depth,
+            "crew_size": args.crew_size,
+            "voice_center": args.voice_center,
+            "steps": args.ds_steps,
+            "seed": args.seed,
+        },
         vocal_gain_db=args.vocal_gain,
         soundfont=args.soundfont,
         mp3=not args.no_mp3,

@@ -2,15 +2,22 @@
 # One command, YouTube link in, shanty out:
 #
 #   ./shantify "https://www.youtube.com/watch?v=..."   [any shantify options]
+#   ./shantify voice install chiaki                     # optional singing voice
 #
 # Uses a local install if `shantify` is on PATH, otherwise builds and runs the
 # Docker image (models are cached in ~/.cache/shantifier).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+prog=shantify
+if [[ "${1:-}" == "voice" ]]; then
+  prog=shantify-voice
+  shift
+fi
+
 if [[ "${SHANTIFIER_DOCKER:-}" != "1" ]] && command -v shantify >/dev/null 2>&1 \
    && [[ "$(command -v shantify)" != "$here/shantify" ]]; then
-  exec shantify "$@"
+  exec "$prog" "$@"
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -29,8 +36,10 @@ cache="${SHANTIFIER_CACHE:-$HOME/.cache/shantifier}"
 mkdir -p "$cache"
 gpu=()
 if command -v nvidia-smi >/dev/null 2>&1; then gpu=(--gpus all); fi
-exec docker run --rm "${gpu[@]}" \
-  -v "$PWD:/work" -v "$cache:/cache" \
+tty=()
+if [[ -t 0 && -t 1 ]]; then tty=(-it); fi
+exec docker run --rm "${gpu[@]}" "${tty[@]}" --entrypoint "$prog" \
+  -v "$PWD:/work" -v "$cache:/cache" -e SHANTIFIER_HOME=/cache \
   -u "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_CACHE_HOME=/cache \
   -e TORCH_HOME=/cache/torch -e HF_HOME=/cache/huggingface -e NUMBA_CACHE_DIR=/cache/numba \
   "$image" "$@"

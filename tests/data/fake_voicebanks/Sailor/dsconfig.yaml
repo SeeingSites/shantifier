@@ -1,0 +1,18 @@
+acoustic: acoustic.onnx
+augmentation_args:
+  random_pitch_shifting:
+    range:
+    - -5.0
+    - 5.0
+    scale: 0.75
+hop_size: 512
+languages: languages.json
+max_depth: 0.6
+phonemes: phonemes.json
+sample_rate: 44100
+speakers:
+- crew
+use_breathiness_embed: true
+use_energy_embed: true
+use_key_shift_embed: true
+vocoder: fake_vocoder

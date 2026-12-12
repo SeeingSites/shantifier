@@ -1,0 +1,5 @@
+hop_size: 512
+model: fake.onnx
+name: fake
+num_mel_bins: 8
+sample_rate: 44100

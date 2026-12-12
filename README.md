@@ -27,7 +27,7 @@ feel, the harmony and the band change.
 | 4. Lyrics | faster-whisper | Words with timings, lined up to the melody notes. |
 | 5. Shanty plan | `shantifier/transform.py` | Swing to 6/8 (or stomp in 4/4), move to a modal key, new chords, call and response. |
 | 6. Arrangement | pretty_midi | Fiddle, accordion, men's chorus, bass, stomps and claps as General MIDI. |
-| 7. Vocals | pluggable | None by default; see [Vocals](#vocals). |
+| 7. Vocals | pluggable | None by default; a local DiffSinger voice with `--vocals diffsinger`. See [Vocals](#vocals). |
 | 8. Render | FluidSynth + FluidR3_GM | MIDI to audio, mixed and normalized to WAV and MP3. |
 
 How the song is changed, and what is kept:
@@ -97,12 +97,28 @@ seconds on a GPU. Use `--start 30 --duration 60` to try a minute of a song.
 
 If YouTube downloads start failing, update yt-dlp: `pip install -U "yt-dlp[default,deno]"`.
 
+### Optional: a singing voice
+
+The default shanty is instrumental and needs nothing more. To have a voice
+sing the lyrics (`--vocals diffsinger`), install a DiffSinger voicebank once:
+
+```bash
+./shantify voice install chiaki     # Docker or local; same as: shantify-voice install chiaki
+```
+
+It shows the voicebank's terms of use and asks you to accept them (or pass
+`--accept-terms` after reading them), then downloads about 450 MB from the
+voicebank's official Hugging Face page into `~/.cache/shantifier/voicebanks/`
+and its vocoder into `~/.cache/shantifier/vocoders/`, checking both against
+the published checksums. Nothing is added to this repository.
+
 ## Options
 
 ```
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--style 6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
-         [--vocals none|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
+         [--vocals none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
+         [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--crew-size 4] [--voice-center 55] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model small] [--language en] [--demucs-model htdemucs]
          [--soundfont FILE.sf2] [--work-dir DIR] [--force] [--no-mp3]
@@ -128,10 +144,46 @@ download.
 | `--vocals` | What you hear |
 | --- | --- |
 | `none` (default) | Instrumental shanty. The fiddle sings the shantyman lines; accordion and a men's "aah" chorus sing the crew lines. |
+| `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
 | `command` | Runs any program you choose, for example a local singing synthesizer, or a script that calls a cloud singing API. |
 
-### Plugging in a singing voice
+### Singing voice (DiffSinger)
+
+[DiffSinger](https://github.com/openvpi/DiffSinger) is an open-source singing
+synthesizer. Shantifier runs DiffSinger voicebanks in the OpenUtau format
+directly with ONNX Runtime, so you don't need OpenUtau. It turns each word into
+phonemes (the voicebank's dictionary, then the CMU dictionary, then
+letter-to-sound rules), puts consonants just ahead of the beat so vowels land
+on it, adds glides and a little vibrato, and moves the tune by octaves into a
+singing range (`--voice-center`, default G3).
+
+```bash
+./shantify voice install chiaki
+./shantify "https://www.youtube.com/watch?v=VIDEO_ID" --vocals diffsinger
+```
+
+The recommended voice is **CHiAKi** by Suzukaze Chiaki, an original character
+voicebank that doesn't imitate a real singer. It was chosen because its terms
+are written out and allow this: songs made with it may be used, also
+commercially, with the credit `Vocal: CHiAKi (DiffSinger)`. Shantifier writes
+that credit to `<output>-credits.txt`. You may not redistribute the voicebank
+itself or train models from it. Its vocoder is Apache-2.0. Read the full terms
+at <https://chiaki.ch/en/character/chiaki> before installing.
+
+CHiAKi's natural voice is light and high (best range C3 to G5). Shantifier pushes its timbre
+control toward the deep end (`--voice-depth 0.8`; 0 is its natural voice, 1
+the deepest) for a lower, boyish shantyman. A true bass-baritone needs a
+male voicebank: any OpenUtau DiffSinger voicebank works, so if you have one
+whose terms allow this use, install it with
+`shantify-voice install /path/to/voicebank.zip` (also `.vb`/`.oudep`) or pass
+`--voicebank DIR`. If its vocoder isn't bundled, put the vocoder folder (with
+`vocoder.yaml`) in `~/.cache/shantifier/vocoders/` or pass `--vocoder DIR`.
+
+The crew lines are rendered once per crew voice, so they take the longest;
+`--ds-steps 10` is faster and `--crew-size 2` lighter.
+
+### Plugging in another singing voice
 
 With a command:
 
@@ -194,7 +246,10 @@ pytest
 
 The tests use the generated test song, so they need FluidSynth and a GM
 soundfont, and Rubber Band for the `retime` test. They do not download
-anything and do not need PyTorch.
+anything and do not need PyTorch. The DiffSinger tests run against a tiny
+stand-in voicebank in `tests/data/fake_voicebanks/` (its "vocoder" plays sine
+waves, so the tests can check every sung pitch); regenerate it with
+`python tests/fake_voicebank.py`.
 
 ## Layout
 
@@ -210,7 +265,8 @@ shantifier/
   transform.py         the shanty plan: swing, mode, chords, phrase roles
   arrange.py           General MIDI band arrangement
   render.py            FluidSynth render and mix
-  vocals/              pluggable singing backends
+  vocals/              pluggable singing backends (diffsinger.py, retime.py, command.py)
+  voices.py            shantify-voice: installs DiffSinger voicebanks
 tools/make_test_song.py
 tests/
 ```

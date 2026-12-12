@@ -10,6 +10,9 @@ Built-in backends:
 * ``none``    - instrumental: the fiddle and the crew "aahs" carry the tune.
 * ``retime``  - the original singer, re-timed onto the shanty groove and
                 pitch-corrected into the new mode (local, no account needed).
+* ``diffsinger`` - a local DiffSinger voicebank sings the lyrics: one voice
+                for the shantyman, stacked voices for the crew (free, no
+                account; install a voice with ``shantify-voice install chiaki``).
 * ``command`` - run any external program (a local singing synthesizer, or a
                 script that calls a cloud API) through a command template.
 
@@ -23,6 +26,7 @@ import importlib
 
 from .base import VocalBackend, VocalContext
 from .command import CommandBackend
+from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
 from .retime import RetimeBackend
 
@@ -31,6 +35,7 @@ BACKENDS: dict[str, type[VocalBackend]] = {
     "instrumental": InstrumentalBackend,
     "retime": RetimeBackend,
     "command": CommandBackend,
+    "diffsinger": DiffSingerBackend,
 }
 
 

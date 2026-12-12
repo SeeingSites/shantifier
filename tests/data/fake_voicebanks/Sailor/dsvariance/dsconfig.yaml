@@ -1,0 +1,8 @@
+hop_size: 512
+languages: languages.json
+linguistic: linguistic.onnx
+phonemes: phonemes.json
+sample_rate: 44100
+speakers:
+- crew
+variance: variance.onnx
