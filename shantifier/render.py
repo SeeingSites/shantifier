@@ -101,9 +101,9 @@ def mix(
         voc = fit_length(voc, n)
         # A touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung).
         voc = np.tanh(voc * (1.3 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.3)
-        g = (rb / (_rms(voc) + 1e-9)) * 1.15 * (10 ** (vocal_gain_db / 20))
+        g = (rb / (_rms(voc) + 1e-9)) * 1.8 * (10 ** (vocal_gain_db / 20))
         voc = voc * g
-        # Let the band step back a little (up to 3 dB) while someone sings, so the words carry.
+        # Let the band step back (up to about 4 dB) while someone sings, so the words carry.
         env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
         env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
         # ...and mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
@@ -111,7 +111,7 @@ def mix(
 
         sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
         presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
-        dry = (dry - 0.5 * env[:, None] * presence) * (1.0 - 0.25 * env)[:, None] + voc
+        dry = (dry - 0.85 * env[:, None] * presence) * (1.0 - 0.35 * env)[:, None] + voc
         wet_send = wet_send + voc * 0.22
     out = dry + room_reverb(wet_send, sr)
     out = _compress(out, sr)

@@ -439,12 +439,12 @@ def crew_for(n: int, rng: np.random.Generator, harmony: bool = True) -> list[Sin
         crew.append(
             Singer(
                 voice=voices[k % len(voices)],
-                # About a third take the harmony a third below; one sings the tune an octave down.
+                # About a third take the harmony a third below. Timing stays
+                # within about 35 ms: a looser crew smears the words.
                 harmony=harmony and k % 3 == 1,
-                octave=-12 if k == n - 1 and n >= 4 else 0,
-                detune_cents=float(rng.uniform(-15, 15)),
-                delay=float(rng.uniform(0.0, 0.07)),
-                gain=float(rng.uniform(0.75, 1.0)) * (0.8 if k == n - 1 and n >= 4 else 1.0),
+                detune_cents=float(rng.uniform(-12, 12)),
+                delay=float(rng.uniform(0.0, 0.035)),
+                gain=float(rng.uniform(0.75, 1.0)),
                 pan=float(np.clip((k - (n - 1) / 2) / max(1, n / 2), -0.9, 0.9)),
                 seed=int(rng.integers(1 << 30)),
             )
@@ -458,7 +458,7 @@ class KokoroCrewBackend(VocalBackend):
     Options: ``lead_voice`` (Kokoro speaker for the shantyman; ``a+b`` blends
     two), ``crew_size`` (singers on the crew lines; default 6),
     ``voice_center`` (MIDI note the tune is moved near by octaves; default 52,
-    E3), ``grit`` (the shantyman's rasp, 0..1; default 0.6), ``seed``.
+    E3), ``grit`` (the shantyman's rasp, 0..1; default 0.4), ``seed``.
     """
 
     name = "kokoro"
@@ -481,7 +481,7 @@ class KokoroCrewBackend(VocalBackend):
 
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)
-        grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
+        grit = float(opts["grit"]) if opts.get("grit") is not None else 0.4
         lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
             people = [lead] if seg.role != "response" else crew_for(crew_n, rng)
@@ -520,7 +520,7 @@ def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarra
     noise that follows its loudness, and lift the 2-4 kHz edge.
 
     Kokoro's voices are clean newsreader voices; a work-song lead is chesty
-    and rough. ``amount`` 0..1 (0.6 by default via the ``grit`` option).
+    and rough. ``amount`` 0..1 (0.4 by default via the ``grit`` option).
     """
     from scipy import signal
 
