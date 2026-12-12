@@ -11,10 +11,14 @@ rebuilds the timeline the way a shanty is sung:
   long pauses inside them.
 * No syllable is held longer than a bar; a held note becomes note plus rest.
   Words the singer rushed get at least an eighth note per syllable.
-* After each shantyman line that is not followed by the crew, the crew
-  answers with a short refrain ("Heave ho, and away!"), so the song trades
-  call and response the whole way through.
-* The hook is sung to the same tune and chords every time it comes back.
+* A shantyman line longer than four bars is split at the word nearest its
+  middle into two short calls.
+* After each shantyman call that is not followed by the crew, the crew
+  answers with the same short refrain ("Heave ho, and away!"), so the song
+  trades call and response the whole way through. The shantyman's next
+  pickup may cut the refrain's last note short, as singers overlap.
+* The hook is sung to the same tune and chords every time it comes back,
+  with its own words when they fit the same notes.
 * Chords are re-picked from the mode two bars at a time, so they move at a
   shanty's pace and fit the tune.
 * The song ends with the crew's refrain on the home chord.
@@ -35,19 +39,20 @@ from .types import Phrase, ScoreNote, Shanty
 
 # Crew answers in the spirit of work songs: generic calls ("haul away",
 # "heave ho"), not lines from any particular shanty. Five syllables each,
-# stressed STRONG STRONG STRONG weak STRONG, so they share one tune. ("Way,
+# stressed STRONG STRONG STRONG weak STRONG, so any of them fits the tune.
+# A song uses one of them (``refrain``) every time, as a shanty does. ("Way,
 # hey" is the classic, but the voice can't make "way" and "hey" carry over a
-# band: a speech recognizer hears other words. These come through.)
+# band: a speech recognizer hears other words. "Heave ho" comes through best.)
 CREW_TAGS = ["Heave ho, and away!", "Haul, boys, and away!", "Roll, boys, roll and go!", "Pull, boys, pull away!"]
 
 # (beat, length, scale degree index) per syllable, per style. Degree index:
 # 0 = tonic, 2 = third, 4 = fifth, 1 = second (of the mode's scale).
 _TAG_TUNE = {
     "6/8": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 2 / 3, 2), (2 + 2 / 3, 1 / 3, 1), (3.0, 1.0, 0)],
-    "4/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 1.0, 0)],
+    "4/4": [(0.0, 2.0, 4), (2.0, 2.0, 4), (4.0, 1.0, 2), (5.0, 1.0, 1), (6.0, 2.0, 0)],
     "3/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 3.0, 0)],
 }
-_TAG_BARS = {"6/8": 2, "4/4": 1, "3/4": 2}
+_TAG_BARS = {"6/8": 2, "4/4": 2, "3/4": 2}
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -63,7 +68,7 @@ def _scale(shanty: Shanty, is_major: bool) -> tuple[int, ...]:
     return SCALES[shanty.mode]
 
 
-def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
+def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW_TAGS[0]) -> Shanty:
     """Return a copy of ``shanty`` laid out in shanty form (see module doc)."""
     s = deepcopy(shanty)
     bpb = s.beats_per_bar
@@ -86,24 +91,26 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         if p.role == "response" and p.text:
             for text, tune in hooks:
                 if similar(text, p.text) >= 0.75:
-                    notes = [replace(n) for n in tune]  # the hook, sung the same way
-                    break
+                    sung = _rewords(tune, notes)
+                    if sung is not None:
+                        notes = sung  # the hook, sung the same way
+                        break
             else:
                 hooks.append((p.text, [replace(n) for n in notes]))
-        lines.append((p, notes))
+        if tags and p.role == "call" and _span(notes) > 4 * bpb:
+            lines.extend(_split_call(p, notes, bpb))
+        else:
+            lines.append((p, notes))
 
     # 2. Pack them, with crew answers after shantyman lines.
     melody: list[ScoreNote] = []
     new_phrases: list[Phrase] = []
     blocks: list[tuple[int, int, str]] = []  # (first bar, bars, kind) for harmony
     cursor = int(math.ceil(s.lead_in_beats / bpb - 1e-6))  # bar where the first line's downbeat goes
-    tag_i = 0
 
     def add_tag(bar: int) -> int:
-        nonlocal tag_i
         idx = len(new_phrases)
-        text = CREW_TAGS[tag_i % len(CREW_TAGS)]
-        tag_i += 1
+        text = refrain
         notes = tag_notes(text, s.style, s.tonic, scale, center, idx, bar * bpb)
         melody.extend(notes)
         end = bar * bpb + _TAG_BARS.get(s.style, 2) * bpb
@@ -115,13 +122,27 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     answered = False
     for k, (p, notes) in enumerate(lines):
         first = min(n.beat for n in notes)  # negative for a pickup
+        # The previous line's last note may be cut short (to two eighths) so a
+        # pickup can come in over it, instead of waiting a whole bar.
+        held = melody[-1] if melody else None
+        slack = max(0.0, held.length - 2 * step) if held is not None else 0.0
         bar = cursor
-        while bar * bpb + first < prev_end - 1e-6:
+        while bar * bpb + first < prev_end - slack - 1e-6:
             bar += 1
+        if held is not None and bar * bpb + first < held.beat + held.length:
+            held.length = bar * bpb + first - held.beat
+            new_phrases[-1].end_beat = min(new_phrases[-1].end_beat, bar * bpb + first)
         idx = len(new_phrases)
         placed = [replace(n, beat=n.beat + bar * bpb, phrase=idx) for n in notes]
         melody.extend(placed)
         last = max(n.beat + n.length for n in placed)
+        # A last note that spills up to half a bar over a bar line is cut back
+        # to the bar line (keeping two eighths), so the answer comes in on time.
+        tail = placed[-1]
+        spill = last - math.floor(last / bpb + 1e-6) * bpb
+        if 1e-6 < spill <= bpb / 2 and tail.beat + tail.length == last and tail.length - spill >= 2 * step:
+            tail.length -= spill
+            last -= spill
         line_bars = max(1, int(math.ceil((last - 1e-6) / bpb)) - bar)
         new_phrases.append(
             Phrase(index=idx, start_beat=placed[0].beat, end_beat=last, role=p.role, text=p.text, line=p.line)
@@ -156,6 +177,41 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         role = s.phrases[nt.phrase].role
         nt.velocity = 84 + (14 if on_bar else 7 if on_beat else 0) + (8 if role == "response" else 0)
     return s
+
+
+def _span(notes: list[ScoreNote]) -> float:
+    return max(n.beat + n.length for n in notes) - min(n.beat for n in notes)
+
+
+def _split_call(p: Phrase, notes: list[ScoreNote], bpb: int) -> list[tuple[Phrase, list[ScoreNote]]]:
+    """Split a long shantyman line at the word start nearest its middle."""
+    starts = [i for i, n in enumerate(notes) if n.word and i > 0]
+    if not starts:
+        return [(p, notes)]
+    mid = (notes[0].beat + notes[-1].beat + notes[-1].length) / 2
+    # Prefer a word that follows a rest, then the one nearest the middle.
+    def cost(i: int) -> float:
+        rest = notes[i].beat - (notes[i - 1].beat + notes[i - 1].length)
+        return abs(notes[i].beat - mid) - min(rest, 1.0)
+
+    i = min(starts, key=cost)
+    a, b = notes[:i], [replace(n) for n in notes[i:]]
+    anchor = round(b[0].beat / bpb) * bpb  # the second half gets its own bar line
+    for n in b:
+        n.beat -= anchor
+    words = lambda ns: " ".join(n.word for n in ns if n.word)  # noqa: E731
+    return [(replace(p, text=words(a)), a), (replace(p, text=words(b)), b)]
+
+
+def _rewords(tune: list[ScoreNote], notes: list[ScoreNote]) -> list[ScoreNote] | None:
+    """The hook's notes with this line's words, if they fit syllable for syllable."""
+    syl = lambda w: sum(max(1, count_syllables(x)) for x in w.split())  # noqa: E731
+    old = [n.word for n in tune if n.word]
+    new = [n.word for n in notes if n.word]
+    if len(old) != len(new) or any(syl(x) != syl(y) for x, y in zip(old, new)):
+        return None
+    it = iter(new)
+    return [replace(n, word=next(it)) if n.word else replace(n) for n in tune]
 
 
 def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> list[ScoreNote]:

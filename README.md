@@ -63,16 +63,18 @@ How the song is changed, and what is kept:
   the song had them: each line starts on a bar line, lines take two or four
   bars, no word is held longer than a bar, and rushed words get at least an
   eighth note per syllable. Lines the song repeats (its chorus or hook) go to
-  the crew and are sung to the same tune and chords every time. After each
-  shantyman line (unless the chorus comes next) the crew answers with a short refrain
-  ("Heave ho, and away!", "Haul, boys, and away!"), and the song ends on one.
+  the crew and are sung to the same tune and chords every time, with the whole
+  company (shantyman and crew) on them. A shantyman line longer than four bars
+  is split into two short calls. After each call (unless the chorus comes
+  next) the crew answers with the same short refrain, "Heave ho, and away!"
+  (two bars), and the song ends on one.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
 - **The band.** It starts with the crew stamping alone, then the squeezebox,
   bass and bodhran come in. Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
-  on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine,
+  on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
   claps, and the squeezebox and fiddle doubling the tune, with a tin whistle
   on the last chorus. It ends on a held chord and one last stamp. The bodhran,
   stamps and claps are synthesised, not samples.
@@ -193,7 +195,7 @@ account.
 | `--vocals` | What you hear |
 | --- | --- |
 | `auto` (default) | `kokoro`, or `none` if the voice can't be installed. |
-| `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the crew lines and the answers, louder than the shantyman alone. Fresh singing on the shanty tune: none of the original singer's voice. |
+| `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
 | `none` | Instrumental shanty. The fiddle sings the shantyman lines; squeezebox, fiddle and a men's "aah" chorus sing the crew lines. |
 | `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
@@ -210,7 +212,7 @@ cache), and for every line:
 1. turns each word into phonemes with espeak-ng and splits them into
    syllables;
 2. lays the syllables on the tune: consonants just before the beat, the vowel
-   held for the note, glides between notes and a little vibrato on long ones;
+   held for the note as one sound (not re-sung), glides between notes and a little vibrato on long ones;
 3. asks the model how loud it would say it, and lifts the held vowels so they
    don't fade;
 4. renders the shantyman once, roughened (soft clipping, breath noise that
@@ -352,7 +354,7 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  form.py              shanty form: lines on bar lines, crew answers, the same refrain each time
+  form.py              shanty form: lines on bar lines, short calls, the same crew refrain each time
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)

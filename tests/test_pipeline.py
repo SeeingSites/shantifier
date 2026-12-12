@@ -44,10 +44,14 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
         assert abs(n["beat"] * 6 - round(n["beat"] * 6)) < 1e-6
     # First sung note on a downbeat; the choruses go to the crew.
     assert plan["melody"][0]["beat"] % 2 == 0
-    # Shanty form: the crew answers each verse line, sings the chorus, and ends the song.
+    # Shanty form: long verse lines are split into two calls, the crew answers
+    # each call with the same refrain (or sings the chorus), and ends the song.
     roles = [(p["role"], p["text"] in CREW_TAGS) for p in plan["phrases"]]
     call, answer, chorus = ("call", False), ("response", True), ("response", False)
-    assert roles == [call, answer, call, chorus, chorus] * 2 + [answer]
+    assert roles == ([call, answer] * 3 + [call, chorus, chorus]) * 2 + [answer]
+    assert {p["text"] for p in plan["phrases"] if p["text"] in CREW_TAGS} == {"Heave ho, and away!"}
+    calls = [p["text"] for p in plan["phrases"] if p["role"] == "call"]
+    assert calls[:2] == ["The radio hums along the road", "tonight we're gone"]
     # Every line starts within half a bar of a bar line, and lines don't overlap.
     spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
     for (a0, a1), (b0, _) in zip(spans, spans[1:]):

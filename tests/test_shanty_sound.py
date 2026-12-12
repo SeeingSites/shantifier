@@ -3,6 +3,8 @@
 None of these need the Kokoro model or a soundfont.
 """
 
+import math
+
 import numpy as np
 import soundfile as sf
 
@@ -55,6 +57,9 @@ def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
     assert sorted({round((b % 1) * 3) for b in drum}) == [0, 1, 2]
     call_stabs = [n for n in chords.notes if 4 * spb <= n.start < 8 * spb]
     assert call_stabs and max(n.velocity for n in call_stabs) < 70
+    # The tambourine marks the beat, not the weak eighths.
+    tamb = next(i for i in arr.midi.instruments if i.name == "Tambourine")
+    assert tamb.notes and all(abs((n.start / spb) % 1) < 0.05 or abs((n.start / spb) % 1) > 0.95 for n in tamb.notes)
 
 
 def test_instrumental_arrangement_gives_the_tune_to_fiddle_and_crew():
@@ -168,3 +173,58 @@ def test_short_hook_still_gives_the_crew_verse_answers():
     texts = ["first verse line", "second one here", "third goes on", "fourth of them", "fifth line now", "sixth is last"]
     lines = [LyricLine(t, 0, 0) for t in texts + ["what do you want from me", "what do you want from me"]]
     assert line_roles(lines) == ["call", "response"] * 3 + ["response", "response"]
+
+
+def _form_plan(lines, style="6/8"):
+    """lines: (role, text, [(beat, length, word)]) laid out from bar 2."""
+    bpb = 2 if style == "6/8" else 4
+    sub = 3 if style == "6/8" else 2
+    melody, phrases, t = [], [], 2 * bpb
+    for idx, (role, text, notes) in enumerate(lines):
+        for beat, length, word in notes:
+            melody.append(ScoreNote(beat=t + beat, length=length, pitch=62, velocity=90, phrase=idx, word=word))
+        end = t + max(b + n for b, n, _ in notes)
+        phrases.append(Phrase(idx, t, end, role, text=text))
+        t = math.ceil(end / bpb + 1) * bpb
+    chords = [(0.0, [38, 50, 53, 57])]
+    return Shanty(style, "dorian", 2, 112.0, bpb, sub, 2 * bpb, melody, phrases, chords, float(t + 2 * bpb))
+
+
+def test_form_splits_long_calls_and_uses_one_refrain():
+    from shantifier.form import shape
+
+    words = "and every light along the road is fading in the mirror".split()
+    long_call = [(k * 1.0, 1.0, w) for k, w in enumerate(words)]  # 11 beats: over 5 bars of 6/8
+    plan = _form_plan([("call", " ".join(words), long_call), ("call", "short line here", [(0, 1, "short"), (1, 1, "line"), (2, 1, "here")])])
+    s = shape(plan, is_major=False)
+    roles = [(p.role, p.text) for p in s.phrases]
+    assert [r for r, _ in roles] == ["call", "response", "call", "response", "call", "response"]
+    assert {t for r, t in roles if r == "response"} == {"Heave ho, and away!"}
+    assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
+    # No two phrases overlap, and every word is still sung once.
+    spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
+    assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
+
+
+def test_form_hook_keeps_its_tune_but_sings_its_own_words():
+    from shantifier.form import shape
+
+    w1 = "keep on driving down the lonely road".split()
+    w2 = "keep on driving down the empty road".split()
+    hook = [(k * 1.0, 1.0, w) for k, w in enumerate(w1)]
+    hook2 = [(k * 0.5, 0.5, w) for k, w in enumerate(w2)]  # sung faster the second time
+    plan = _form_plan([("response", " ".join(w1), hook), ("response", " ".join(w2), hook2)])
+    s = shape(plan, is_major=False, tags=False)
+    a = [n for n in s.melody if n.phrase == 0]
+    b = [n for n in s.melody if n.phrase == 1]
+    assert [n.length for n in a] == [n.length for n in b]  # the same tune
+    assert [n.word for n in b] == w2  # with its own words
+
+
+def test_form_answer_is_two_bars_in_four_four():
+    from shantifier.form import shape
+
+    plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
+    s = shape(plan, is_major=False)
+    tag = s.phrases[1]
+    assert tag.text == "Heave ho, and away!" and tag.end_beat - tag.start_beat == 8

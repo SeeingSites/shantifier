@@ -298,8 +298,10 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                 hit(beat, "bodhran", 1.0 if down else 0.85, 1)
                 for o in range(1, sub):
                     hit(beat + o * eighth, "tip", 0.55 + 0.25 * (o == sub - 1), 1)
-                if sec == "response":
-                    drum(TAMBOURINE, 52, beat + eighth * (sub - 1), 0.08)
+                if sec == "response" and (six8 or waltz and down or not six8 and not waltz and b % 2 == 1):
+                    # On the beat (6/8, 3/4) or with the claps on 2 and 4, so it
+                    # marks the pulse instead of pulling it onto the weak eighths.
+                    drum(TAMBOURINE, 48, beat, 0.08)
             else:
                 # Under the shantyman: a held squeezebox drone and a light
                 # version of the groove (soft bass, chord stabs on the
@@ -309,15 +311,15 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                     note(drone, 60, root, b0, end)
                     note(drone, 52, root + 7 if root + 7 < 60 else root - 5, b0, end)
                 if not waltz or down:
-                    note(bass, 70 if down else 62, root if b % 2 == 0 else fifth, beat, beat + eighth * 1.5)
+                    note(bass, 80 if down else 72, root if b % 2 == 0 else fifth, beat, beat + eighth * 1.5)
                 offs = (0,) if waltz and not down else () if waltz else (1, 2) if six8 else (1,)
                 for o in offs:
                     s = beat + o * eighth
                     for p in upper:
-                        note(squeeze, 54 if o < 2 else 46, p, s, s + eighth * 0.6)
-                hit(beat, "bodhran", 0.7 if down else 0.55, 1)
+                        note(squeeze, 66 if o < 2 else 56, p, s, s + eighth * 0.6)
+                hit(beat, "bodhran", 0.85 if down else 0.7, 1)
                 for o in range(1, sub):
-                    hit(beat + o * eighth, "tip", 0.3 + 0.15 * (o == sub - 1), 1)
+                    hit(beat + o * eighth, "tip", 0.42 + 0.18 * (o == sub - 1), 1)
 
     # Channel volume (CC7), pan (CC10) and reverb send (CC91).
     layout = [

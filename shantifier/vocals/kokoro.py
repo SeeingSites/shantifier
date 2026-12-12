@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..form import CREW_TAGS
 from ..util import log, write_audio
 from .base import VocalBackend, VocalContext
 from .diffsinger import (
@@ -274,7 +275,7 @@ class KokoroSinger:
         audio = np.asarray(self._run(ids, style, durs, f0, energy)[0]).reshape(-1)
         return audio.astype(np.float32), start + singer.delay
 
-    max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "8"))
+    max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "0"))
 
     def _split_long(self, tokens, durs):
         """Kokoro fades out a single phoneme held much longer than speech ever
@@ -484,11 +485,17 @@ class KokoroCrewBackend(VocalBackend):
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.4
         lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
-            people = [lead] if seg.role != "response" else crew_for(crew_n, rng)
+            if seg.role != "response":
+                people = [lead]
+            elif seg.text in CREW_TAGS:
+                people = crew_for(crew_n, rng)  # the crew's answer
+            else:
+                people = crew_for(crew_n, rng) + [lead]  # a chorus: everyone sings
             harm = harmony_segment(seg, tonic, scale) if any(p.harmony for p in people) else None
-            # The crew is several men at once: louder than the shantyman alone
-            # (about 5 dB for six), the way a chorus comes in.
-            norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people)) * len(people) ** 0.33
+            # The crew is several men at once: a little louder than the
+            # shantyman alone (about 2 dB for six), the way a chorus comes in,
+            # but not so loud that his verses sound far away.
+            norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people)) * len(people) ** 0.12
             for p in people:
                 wav, start = singer.sing(harm if p.harmony and harm else seg, p)
                 wav = _level(wav)

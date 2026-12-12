@@ -95,7 +95,7 @@ def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed
         "bodhran": [_bodhran(rng, sr, True) for _ in range(6)],
         "tip": [_bodhran(rng, sr, False) for _ in range(8)],
     }
-    gains = {"stomp": 0.55, "clap": 0.32, "bodhran": 0.42, "tip": 0.3}
+    gains = {"stomp": 0.55, "clap": 0.45, "bodhran": 0.42, "tip": 0.3}
     for h in hits:
         bank = banks.get(h.kind)
         if not bank:
