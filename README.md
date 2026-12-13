@@ -211,7 +211,7 @@ the published checksums. Nothing is added to this repository.
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
          [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
-         [--lead-voice am_onyx] [--grit 0.4] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
+         [--lead-voice am_onyx] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model small] [--language en] [--demucs-model htdemucs]
@@ -259,18 +259,26 @@ cache), and for every line:
 
 1. turns each word into phonemes with espeak-ng and splits them into
    syllables;
-2. lays the syllables on the tune: consonants just before the beat, the vowel
-   held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
+2. lays the syllables on the tune: consonants just before the beat (taking
+   at most 30% of the note before), the vowel held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
    which Kokoro keeps clearer than one long sound), glides between notes and a little vibrato on long ones;
 3. asks the model how loud it would say it, lifts the held vowels, and then
    evens out any vowel held over half a second (by up to 8 dB) so it neither
    fades nor swells;
-4. renders the shantyman once, roughened (soft clipping, a lifted 2-4 kHz
+4. puts every sung vowel back on its note with the WORLD vocoder
+   ([pyworld](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder),
+   MIT): Kokoro takes the pitch it's given only as a hint, so on its own
+   about a third of each note drifted off and the lines sounded spoken; now
+   over 90% of the vowel time is within a quarter-tone of the note.
+   `SHANTIFIER_KOKORO_REPITCH=0` turns it off;
+5. renders the shantyman once, roughened (soft clipping, every other cycle
+   of the voice a little weaker on vowels, which the ear hears as gravel, a lifted 2-4 kHz
    edge, an irregular 70-120 Hz rattle and a slower flutter in loudness, and
    only a trace of breath, so it reads as a rough voice rather than hiss;
-   `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
-   with the harmony voices a diatonic third below, then spreads them across
-   the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
+   `--grit 0` turns it off, `1` is roughest, default 0.6), and the crew once
+   per voice: most on the tune so it carries, one a third below and a little
+   quieter, one an octave down, each 20-60 ms apart and a little rough, then
+   spreads them across the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
    the mix can lift them 5 dB over the voices' level (set against the band
    first, so the lift isn't evened back out), and the band steps
    aside under them however loud the crew is.
@@ -280,9 +288,9 @@ blends two) and the tune is moved by octaves near F#3 (`--voice-center 54`).
 Songs made with it can be used freely: Kokoro is Apache-2.0. Shantifier still
 writes a credit line to `<output>-credits.txt`.
 
-What it can't do yet: it's a spoken voice made to sing, so held notes are
-steadier than a trained singer's and there's no real belting or grit (the mix
-adds a little saturation). A true singing model with a male English voice
+What it can't do yet: it's a spoken voice made to sing, so the tone is
+still a speaking voice's, held notes are steadier than a trained singer's and
+there's no real belting. A true singing model with a male English voice
 under an open license would be better; the backend is pluggable for that.
 
 ### Singing voice (DiffSinger)

@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
     )
     g.add_argument("--lead-voice", help="kokoro: speaker for the shantyman (default am_onyx; a+b blends two)")
-    g.add_argument("--grit", type=float, help="kokoro: how rough the shantyman sounds, 0 (clean) to 1 (default 0.4)")
+    g.add_argument("--grit", type=float, help="kokoro: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
     g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
     g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")

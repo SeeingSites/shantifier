@@ -22,7 +22,9 @@ download = ["yt-dlp[default,deno]>=2026.1.1"]
 # Stem separation (Demucs) and lyric transcription (faster-whisper).
 ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1"]
 # Singing voices: the Kokoro crew (the default once installed) and DiffSinger.
-voice = ["onnxruntime>=1.20", "onnx>=1.16", "kokoro-onnx>=0.4", "pyyaml>=6", "cmudict>=1.0"]
+# pyworld (WORLD vocoder) puts the sung vowels on their notes; its import
+# still needs pkg_resources, which setuptools 81 dropped.
+voice = ["onnxruntime>=1.20", "onnx>=1.16", "kokoro-onnx>=0.4", "pyyaml>=6", "cmudict>=1.0", "pyworld>=0.3.4", "setuptools<81"]
 all = ["shantifier[download,ml,voice]"]
 dev = ["pytest>=8", "shantifier[voice]"]
 

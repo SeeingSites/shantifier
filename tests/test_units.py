@@ -1,5 +1,8 @@
 import math
 
+import numpy as np
+import pytest
+
 from shantifier.arrange import SCALES, third_below
 from shantifier.download import is_url, slug_for
 from shantifier.lyrics import line_roles, read_lyrics_file, shanty_lyric_sheet
@@ -172,3 +175,28 @@ def test_lyrics_cache_follows_whisper_settings(monkeypatch, tmp_path):
     lyrics(whisper_model="medium", language="en")
     lyrics(whisper_model="medium", language="en")
     assert calls == [("small", None), ("medium", None), ("medium", "en")]
+
+
+def test_world_puts_a_drifting_vowel_back_on_its_note():
+    pytest.importorskip("pyworld")
+    import warnings
+
+    from shantifier.vocals.kokoro import repitch
+
+    sr = 24000
+    t = np.arange(int(0.8 * sr)) / sr
+    # A buzzy "vowel" that sags from 120 Hz to 105 Hz, as Kokoro's do.
+    hz = np.linspace(120, 105, len(t))
+    phase = 2 * np.pi * np.cumsum(hz) / sr
+    x = sum(np.sin(k * phase) / k for k in range(1, 20)) * 0.1
+    frames = 64
+    want = np.full(frames, 130.8)  # C3
+    sung = np.ones(frames, dtype=bool)
+    y = repitch(x.astype(np.float32), want, sung, sr)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        import pyworld as pw
+    f, _ = pw.harvest(y.astype(np.float64), sr, frame_period=10)
+    mid = f[10:-10]
+    assert np.median(np.abs(1200 * np.log2(mid[mid > 0] / 130.8))) < 25
+    assert len(y) == len(x)
