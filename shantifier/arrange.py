@@ -15,8 +15,10 @@ MuseScore General sounds best):
   an echo of the end of the line.
 * **Crew lines (responses and the crew's refrain)**: everyone in:
   squeezebox "oom-pah" (bass on the beat, chord on the off-eighths),
-  bodhran, tambourine, crew claps, and the squeezebox and fiddle doubling
-  the tune; a tin whistle joins on the last chorus.
+  bodhran, tambourine, crew claps; with singers the crew carries the tune
+  alone, so their words stay clear (with nobody singing, the squeezebox,
+  fiddle and a tin whistle on the last chorus carry it).
+* **Intro**: the fiddle plays the song's hook before anyone sings.
 * **Ending**: a held chord with a last stomp, clap and drum stroke.
 
 6/8 is a swinging jig feel (stomp on each dotted-quarter beat, clap on the
@@ -31,6 +33,7 @@ like drum machines, and General MIDI has no frame drum).
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass, field
 
@@ -48,6 +51,10 @@ GM = {
     "whistle": 78,
 }
 TAMBOURINE = 54
+# The soundfont's accordion reaches half volume ~45 ms after a note starts
+# and peaks ~58 ms in, so its off-beat chords were heard late and the 6/8
+# lilt blurred into 2/4; its notes start this much early to land on time.
+SQUEEZE_LEAD = 0.055
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -156,6 +163,8 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
 
     def note(inst, v, p, b0, b1):
         s = t(b0)
+        if inst in slow:  # the reed takes ~55 ms to speak: start it early so it sounds on the beat
+            s = max(0.0, s - SQUEEZE_LEAD)
         inst.notes.append(pretty_midi.Note(vel(v), int(p), s, max(s + 0.05, b1 * spb - 0.012)))
 
     def drum(p, v, beat, length=0.1):
@@ -175,6 +184,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
     crew_pad = pretty_midi.Instrument(GM["choir_aahs"], name="Crew (aahs)")
     crew_harm = pretty_midi.Instrument(GM["choir_aahs"], name="Crew harmony (aahs)")
     drums = pretty_midi.Instrument(0, is_drum=True, name="Tambourine")
+    slow = (squeeze, squeeze_tune, drone)
 
     bpb = shanty.beats_per_bar
     sub = shanty.subdivision
@@ -207,10 +217,12 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         bar = int(n.beat // bpb)
         b0, b1 = n.beat, n.beat + n.length
         if role == "response":
-            # With singers the doubling stays under the voices (same notes, same range).
-            under = 6 if opts.vocals_present else 0
-            note(squeeze_tune, n.velocity - 14 - under, n.pitch + acc_shift, b0, b1)
-            note(fiddle, n.velocity - 16 - under, n.pitch + fid_shift, b0, b1)
+            # With singers the crew carries the tune alone: doubled (even by
+            # the tin whistle an octave up), the band masked their words.
+            if opts.vocals_present:
+                continue
+            note(squeeze_tune, n.velocity - 14, n.pitch + acc_shift, b0, b1)
+            note(fiddle, n.velocity - 16, n.pitch + fid_shift, b0, b1)
             if bar >= final_chorus:
                 note(whistle, n.velocity - 22, n.pitch + whistle_shift, b0, b1)
             if not opts.vocals_present:
@@ -218,6 +230,20 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                 note(crew_harm, n.velocity - 14, third_below(n.pitch + pad_shift, shanty.tonic, scale), b0, b1)
         elif not opts.vocals_present:
             note(fiddle, n.velocity, n.pitch + fid_shift, b0, b1)
+
+    # ---- the fiddle plays the hook in the intro, so the song is known before anyone sings
+    if opts.vocals_present and shanty.melody:
+        hook = next((p for p in shanty.phrases if getattr(p, "refrain", False)), None)
+        hook = hook or next((p for p in shanty.phrases if p.role == "response"), None)
+        first_sung = min(n.beat for n in shanty.melody)
+        if hook is not None:
+            tune = sorted((n for n in shanty.melody if n.phrase == hook.index), key=lambda n: n.beat)
+            span = tune[-1].beat + tune[-1].length - tune[0].beat if tune else 0.0
+            start = math.floor((first_sung - span - eighth) / bpb) * bpb
+            if tune and start >= 0:
+                for n in tune:
+                    b0 = start + n.beat - tune[0].beat
+                    note(fiddle, 80, n.pitch + fid_shift, b0, min(b0 + n.length, first_sung - eighth))
 
     # ---- fiddle answers: echo the end of each shantyman line in the rest after it
     if opts.vocals_present:

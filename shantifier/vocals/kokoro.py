@@ -26,7 +26,6 @@ from pathlib import Path
 
 import numpy as np
 
-from ..form import CREW_TAGS
 from ..util import log, write_audio
 from .base import VocalBackend, VocalContext
 from .diffsinger import (
@@ -128,6 +127,17 @@ def word_ipa(word: str, lang: str = "en-us") -> str:
     return "".join(ch for ch in ipa if ch in tk.vocab and ch != " ")
 
 
+def _affricates(cons: list[str]) -> list[str]:
+    """Keep "dʒ" and "tʃ" together: they are one sound and start a syllable whole."""
+    out: list[str] = []
+    for c in cons:
+        if out and out[-1] in ("d", "t") and c in ("ʒ", "ʃ"):
+            out[-1] += c
+        else:
+            out.append(c)
+    return out
+
+
 def syllabify_ipa(ipa: str) -> list[Syllable]:
     """Split one word's IPA into syllables (onset, nucleus, coda)."""
     chars = list(ipa)
@@ -153,13 +163,13 @@ def syllabify_ipa(ipa: str) -> list[Syllable]:
         if k == 0:
             onset, coda_prev = cluster, []
         else:
-            cons = [c for c in cluster if c not in STRESS]
+            cons = _affricates([c for c in cluster if c not in STRESS])
             stress = [c for c in cluster if c in STRESS]
             take = 0 if not cons else 1
             if len(cons) >= 2 and "".join(cons[-2:]) in GOOD_ONSETS:
                 take = 2
-            onset = stress + cons[len(cons) - take :]
-            coda_prev = cons[: len(cons) - take]
+            onset = stress + list("".join(cons[len(cons) - take :]))
+            coda_prev = list("".join(cons[: len(cons) - take]))
         if sylls:
             sylls[-1].coda.extend(coda_prev)
         sylls.append(Syllable(list(onset), "".join(chars[a:b]), []))
@@ -260,7 +270,7 @@ class KokoroSinger:
         ends, t0 = self._timeline(seg, groups, nat)
         # Seconds -> whole frames, rounding the boundaries so nothing drifts.
         bounds = np.round((np.array(ends) - t0) / FRAME).astype(int)
-        lead_in, tail = 2, 6
+        lead_in, tail = self.lead_in, 6
         durs = np.diff(np.concatenate([[0], bounds])).clip(0)
         tokens, durs = self._split_long(tokens, durs)
         ids = [0] + [self.vocab[t] for t, _ in tokens] + [0]
@@ -276,6 +286,9 @@ class KokoroSinger:
         return audio.astype(np.float32), start + singer.delay
 
     max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "12"))
+    # Half a second of silence before each phrase: with less, the model
+    # swallows the phrase's first consonant ("Roll" is heard as "All").
+    lead_in = int(os.environ.get("SHANTIFIER_KOKORO_LEADIN", "20"))
 
     def _split_long(self, tokens, durs):
         """Kokoro blurs a single phoneme held much longer than speech ever
@@ -483,12 +496,13 @@ class KokoroCrewBackend(VocalBackend):
 
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)
+        lead_out = np.zeros((total, 2), dtype=np.float32)
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.4
         lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
             if seg.role != "response":
                 people = [lead]
-            elif seg.text in CREW_TAGS:
+            elif seg.refrain:
                 people = crew_for(crew_n, rng)  # the crew's answer
             else:
                 people = crew_for(crew_n, rng) + [lead]  # a chorus: everyone sings
@@ -497,6 +511,8 @@ class KokoroCrewBackend(VocalBackend):
             # shantyman alone (about 2 dB for six), the way a chorus comes in,
             # but not so loud that his verses sound far away.
             norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people)) * len(people) ** 0.12
+            if seg.role == "response" and seg.refrain:
+                norm *= 10 ** (1.5 / 20)  # the crew's answer comes in strong (more pushes the shantyman down in the mix)
             for p in people:
                 wav, start = singer.sing(harm if p.harmony and harm else seg, p)
                 wav = _level(wav)
@@ -512,13 +528,21 @@ class KokoroCrewBackend(VocalBackend):
                 g = p.gain * norm * np.sqrt(2)
                 out[a:b, 0] += wav[: b - a] * g * left
                 out[a:b, 1] += wav[: b - a] * g * right
+                if len(people) == 1:  # the shantyman alone: also on his own stem, for the mix
+                    lead_out[a:b, 0] += wav[: b - a] * g * left
+                    lead_out[a:b, 1] += wav[: b - a] * g * right
             log(f"  phrase {k + 1}/{len(segs)} ({seg.role}, {len(people)} voice{'s' if len(people) > 1 else ''})")
         out = _to_rate(out, SR, ctx.sample_rate)
+        lead_out = _to_rate(lead_out, SR, ctx.sample_rate)
         peak = float(np.max(np.abs(out))) if out.size else 0.0
         if peak > 0.98:
             out *= 0.98 / peak
+            lead_out *= 0.98 / peak
         path = ctx.work_dir / "vocals_shanty.wav"
         write_audio(path, out, ctx.sample_rate)
+        # The shantyman's lines alone (already in vocals_shanty.wav): the mix
+        # lifts them over the band without lifting the crew.
+        write_audio(ctx.work_dir / "vocals_lead.wav", lead_out, ctx.sample_rate)
         (ctx.work_dir / "vocals_credit.txt").write_text("Vocals: Kokoro-82M by hexgrad (Apache-2.0), sung by Shantifier\n")
         return path
 

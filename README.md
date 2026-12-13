@@ -47,36 +47,60 @@ voice.
 
 How the song is changed, and what is kept:
 
-- **Melody kept.** The vocal line's pitches and contour, and its hook, are
-  kept. With word-timed lyrics (what Whisper gives), every sung syllable gets
-  its own note, so fast lines aren't crammed onto a few long notes.
+- **Melody kept.** The song's own lyrics and tune are what the shanty sings:
+  the vocal line's pitches and contour, and its hook, are kept. With
+  word-timed lyrics (what Whisper gives), every sung syllable gets its own
+  note, so fast lines aren't crammed onto a few long notes. The pitch
+  tracker trusts pYIN's own voicing (gated by loudness) rather than its
+  confidence score, which is low on rough or breathy pop vocals and used to
+  drop most of the singing.
 - **Rhythm feel.** Each beat of the original becomes one dotted-quarter beat of
   a swinging 6/8, so straight eighths turn into long-short pairs. `--style 4/4`
   keeps it straight with a stomp-clap groove instead.
-- **Harmony.** Major songs move to the parallel Dorian mode (the major third
-  and seventh drop a semitone), which gives the modal, salt-water sound. Minor
-  songs stay in natural minor. When the key finder can't tell a major key from
+- **Harmony.** The mode keeps the tune: minor songs stay in natural minor
+  (Aeolian); a major song goes Mixolydian (the folk and shanty major, with a
+  flat seventh) when its tune hardly touches the seventh, so only the chords
+  take the modal colour, and otherwise keeps its major scale. When the key finder can't tell a major key from
   its relative minor, the tune decides: the note its phrases come to rest on
-  is home. `--mode` picks Dorian, Aeolian, Mixolydian or keeps the original.
-  Chords are re-picked from the new mode two bars at a time, to fit the tune.
+  is home, as long as that key also fits the notes the tune and band use.
+  `--mode` picks Dorian, Aeolian, Mixolydian or keeps the original.
+  Chords are re-picked from the new mode to fit the tune, one every two bars
+  of 6/8 or every bar of 4/4, and they keep moving (I-IV-V, or i-VII and i-v
+  in the minor modes) even when the song sat on one chord.
 - **Shanty form.** The lines are laid out the way a shanty is sung, not where
   the song had them: each line starts on a bar line, lines take two or four
   bars, no word is held longer than a bar, and rushed words get at least an
-  eighth note per syllable. Lines the song repeats (its chorus or hook) go to
+  eighth note per syllable. Words a pop singer sings an eighth early and holds
+  across the beat are moved onto the beat. Every line keeps its own tune; only
+  a line spoken on a single note gets one (same rhythm and words, up to the
+  fifth and back down). Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time, with the whole
   company (shantyman and crew) on them. A shantyman line longer than four bars
-  is split into two short calls. After each call (unless the chorus comes
-  next) the crew answers with the same short refrain, "Heave ho, and away!"
-  (two bars of 6/8, one of 4/4), and the song ends on one.
+  is split in two at a breath or a comma (never mid-phrase). The shantyman's
+  other lines come in pairs, and after each pair (or a single long line, or
+  the last line, but never just before the chorus) the crew answers, no more
+  than a bar after him, once his sentence is finished (it waits while a line
+  runs straight on into the next). The answer is a whole phrase from the
+  end of the song's own hook (the line it repeats most): from the line's
+  start, a breath or a comma, up to nine syllables, sung to the hook's own
+  notes and rhythm in two bars of 6/8 (one of 4/4; a phrase too quick for
+  that is re-timed so that every word is still sung), with the band's chord
+  holding its last note. So a song whose hook is "why do you always take and
+  never give" gets the crew answering with that phrase. A song that repeats
+  no line has no hook, so the crew echoes the end of the shantyman's own
+  line instead, the way a crew repeats the shantyman. Notes are kept as the
+  song sang them; only a lone pitch-tracker spike is moved back by octaves.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
 - **The band.** It starts with the crew stamping alone, then the squeezebox,
-  bass and bodhran come in. Under the shantyman it plays lighter (a squeezebox
+  bass and bodhran come in, and the fiddle plays the song's hook before
+  anyone sings. The squeezebox speaks a touch early (it is slow to sound), so
+  its oom-pah lands on the jig's beats. Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
   on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
-  claps, and the squeezebox and fiddle doubling the tune, with a tin whistle
-  on the last chorus. It ends on a held chord and one last stamp. The bodhran,
+  claps, and with singers the crew carries the tune alone (the band doubles
+  it only when nobody sings). It ends on a held chord and one last stamp. The bodhran,
   stamps and claps are synthesised, not samples.
 - **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
   one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
@@ -185,7 +209,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   lyrics.
 - The work folder keeps everything in between: `stems/`, `analysis.json`,
   `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`,
-  `band.wav`, `crew_percussion.wav`, `vocals_shanty.wav`.
+  `band.wav`, `crew_percussion.wav`, `crew_claps.wav`, `vocals_shanty.wav`.
 
 ## Vocals
 
@@ -221,7 +245,8 @@ cache), and for every line:
    pitch waver;
    `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
    with the harmony voices a diatonic third below, then spreads them across
-   the stereo field.
+   the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
+   the mix can lift them 3 dB over the crew's level.
 
 The shantyman is the `am_onyx` voice (`--lead-voice` picks another; `a+b`
 blends two) and the tune is moved by octaves near E3 (`--voice-center 52`).
@@ -356,7 +381,7 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  form.py              shanty form: lines on bar lines, short calls, the same crew refrain each time
+  form.py              shanty form: lines on bar lines, calls in pairs, the crew answering with the song's hook or an echo
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)

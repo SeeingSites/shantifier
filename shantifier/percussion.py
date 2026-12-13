@@ -81,14 +81,19 @@ def _clap(rng: np.random.Generator, sr: int) -> np.ndarray:
     return out / (np.abs(out).max() + 1e-9)
 
 
-def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed: int = 11) -> Path:
+def render_hits(
+    hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed: int = 11, claps_wav: Path | None = None
+) -> Path:
     """Write a stereo WAV of the crew's stomps and claps and the bodhran.
 
     ``hits`` is a list of :class:`shantifier.arrange.Hit` (time in seconds).
+    With ``claps_wav`` the claps go to that file instead (same scale), so the
+    mix can keep them out of the words' way differently from the drums.
     """
     rng = np.random.default_rng(seed)
     n = int((total_seconds + 1.0) * sr)
     out = np.zeros((n, 2), dtype=np.float64)
+    claps = np.zeros((n, 2), dtype=np.float64) if claps_wav is not None else out
     banks = {
         "stomp": [_stomp(rng, sr) for _ in range(12)],
         "clap": [_clap(rng, sr) for _ in range(16)],
@@ -110,11 +115,16 @@ def render_hits(hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed
             g = gains[h.kind] * h.level * rng.uniform(0.6, 1.0) / np.sqrt(people)
             pan = 0.2 if people == 1 else rng.uniform(-0.75, 0.75)
             m = min(len(s), n - start)
-            out[start : start + m, 0] += s[:m] * g * np.sqrt(0.5 * (1 - pan))
-            out[start : start + m, 1] += s[:m] * g * np.sqrt(0.5 * (1 + pan))
-    peak = np.abs(out).max()
+            dst = claps if h.kind == "clap" else out
+            dst[start : start + m, 0] += s[:m] * g * np.sqrt(0.5 * (1 - pan))
+            dst[start : start + m, 1] += s[:m] * g * np.sqrt(0.5 * (1 + pan))
+    peak = np.abs(out + claps).max() if claps is not out else np.abs(out).max()
     if peak > 0.95:
         out *= 0.95 / peak
+        if claps is not out:
+            claps *= 0.95 / peak
+    if claps_wav is not None:
+        write_audio(claps_wav, claps.astype(np.float32), sr)
     return write_audio(out_wav, out.astype(np.float32), sr)
 
 

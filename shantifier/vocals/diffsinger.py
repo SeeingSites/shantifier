@@ -27,6 +27,7 @@ which is what makes them sound like a group.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -268,19 +269,24 @@ class Segment:
     notes: list[SungNote] = field(default_factory=list)
     spans: list[SyllableSpan] = field(default_factory=list)
     text: str = ""
+    refrain: bool = False  # the crew's short answer
 
 
 def plan_segments(shanty, bank: Voicebank, transpose: int) -> list[Segment]:
     spb = 60.0 / shanty.bpm
     roles = {p.index: p.role for p in shanty.phrases}
     texts = {p.index: p.text for p in shanty.phrases}
+    refrains = {p.index for p in shanty.phrases if getattr(p, "refrain", False)}
     has_lyrics = any(n.word for n in shanty.melody)
     segs: dict[int, Segment] = {}
     melody = sorted(shanty.melody, key=lambda n: n.beat)
     i = 0
     while i < len(melody):
         n = melody[i]
-        seg = segs.setdefault(n.phrase, Segment(role=roles.get(n.phrase, "call"), text=texts.get(n.phrase, "")))
+        seg = segs.setdefault(
+            n.phrase,
+            Segment(role=roles.get(n.phrase, "call"), text=texts.get(n.phrase, ""), refrain=n.phrase in refrains),
+        )
         # The run of notes that belong to this word: this note plus the held ("") notes after it.
         run = [n]
         j = i + 1
@@ -325,7 +331,7 @@ def choose_transpose(shanty, center: float) -> int:
     if not pitches:
         return 0
     med = float(np.median(pitches))
-    return int(12 * round((center - med) / 12))
+    return int(12 * math.floor((center - med) / 12 + 0.5))  # a tie goes up: a low voice loses its words
 
 
 def phone_timeline(seg: Segment, consonant: float = 0.065) -> tuple[list[tuple[str, float, float]], float, float]:

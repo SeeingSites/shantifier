@@ -69,7 +69,10 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
 # stomps and bodhran against the band. Measured on the test songs: clearing
 # only the voice range keeps the words as clear as dipping the whole band,
 # and keeps the bass, bodhran and stomps (the 6/8 lilt) at full level.
-VOCAL_LEVEL = 1.6
+VOCAL_LEVEL = 1.9
+# The shantyman's lines over the crew's level (he sings alone against the
+# whole band; a crew of seven carries itself).
+LEAD_LIFT_DB = 3.0
 DUCK = 0.0
 CARVE = 0.9
 PERC_LEVEL = 1.0
@@ -81,6 +84,8 @@ def mix(
     out_wav: Path,
     vocal_gain_db: float = 0.0,
     perc_wav: Path | None = None,
+    clap_wav: Path | None = None,
+    lead_wav: Path | None = None,
 ) -> Path:
     """Mix band, crew percussion and vocals into one stereo file.
 
@@ -92,10 +97,13 @@ def mix(
     band, sr = read_audio(band_wav)
     band = _stereo(band)
     stems = [band]
-    perc = voc = None
+    perc = voc = claps = None
     if perc_wav is not None and Path(perc_wav).exists():
         perc = _stereo(read_audio(perc_wav, sr=sr)[0])
         stems.append(perc)
+    if perc is not None and clap_wav is not None and Path(clap_wav).exists():
+        claps = _stereo(read_audio(clap_wav, sr=sr)[0])
+        stems.append(claps)
     if vocal_wav is not None and Path(vocal_wav).exists():
         voc = _stereo(read_audio(vocal_wav, sr=sr)[0])
         stems.append(voc)
@@ -106,14 +114,25 @@ def mix(
     wet_send = band * 0.08
     if perc is not None:
         perc = fit_length(perc, n)
-        perc = perc * (PERC_LEVEL * rb / (_rms(perc) + 1e-9))
-        wet_send = wet_send + perc * 0.3
+        claps = fit_length(claps, n) if claps is not None else np.zeros_like(perc)
+        g = PERC_LEVEL * rb / (_rms(perc + claps) + 1e-9)
+        perc, claps = perc * g, claps * g
+        wet_send = wet_send + (perc + claps) * 0.3
     if voc is not None:
         voc = fit_length(voc, n)
-        # A touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung).
-        voc = np.tanh(voc * (1.3 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.3)
-        g = (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
-        voc = voc * g
+        peak = np.abs(voc).max() + 1e-9
+
+        def glue(x):  # a touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung)
+            return np.tanh(x * (1.3 / peak)) / np.tanh(1.3)
+
+        g = (rb / (_rms(glue(voc)) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        if lead_wav is not None and Path(lead_wav).exists():
+            # The shantyman's lines come up on their own: the level above is
+            # set by all the voices together, so lifting the crew (or a loud
+            # chorus) would otherwise push him down.
+            lead = fit_length(_stereo(read_audio(lead_wav, sr=sr)[0]), n)
+            voc = voc + (10 ** (LEAD_LIFT_DB / 20) - 1.0) * lead
+        voc = glue(voc) * g
         # While someone sings, the band steps out of the voice's way.
         env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
         env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
@@ -123,11 +142,12 @@ def mix(
         sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
         presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
         dry = (dry - CARVE * env[:, None] * presence) * (1.0 - DUCK * env)[:, None] + voc
-        if perc is not None:  # the claps and bodhran tips step out of the words' way too
+        if perc is not None:  # the bodhran tips step out of the words' way too (the claps don't:
+            # a clap is too short to cover a word, and carving takes away its snap)
             perc = perc - CARVE * env[:, None] * signal.sosfiltfilt(sos, perc, axis=0)
         wet_send = wet_send + voc * 0.22
     if perc is not None:
-        dry = dry + perc  # the stomps and bodhran keep their level under the voices
+        dry = dry + perc + claps  # the stomps and bodhran keep their level under the voices
     out = dry + room_reverb(wet_send, sr)
     out = _compress(out, sr)
     peak = np.abs(out).max()

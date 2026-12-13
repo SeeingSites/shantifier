@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         choices=["auto", "dorian", "aeolian", "mixolydian", "keep"],
         default="auto",
-        help="auto = Dorian for major songs, Aeolian (natural minor) for minor songs",
+        help="auto = keep the tune: Aeolian (natural minor) for minor songs; Mixolydian for major songs whose tune hardly uses the seventh, else major",
     )
     g.add_argument("--tempo", type=float, help="output tempo in beats per minute (default: from the song, kept between 84 and 112 for 6/8, 120 for 4/4)")
     g.add_argument("--seed", type=int, default=7, help="random seed for the humanized playing")

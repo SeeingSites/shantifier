@@ -8,7 +8,13 @@ import math
 import numpy as np
 import soundfile as sf
 
-from shantifier.arrange import ArrangeOptions, Hit, bar_sections, build_arrangement
+from shantifier.arrange import (
+    SQUEEZE_LEAD,
+    ArrangeOptions,
+    Hit,
+    bar_sections,
+    build_arrangement,
+)
 from shantifier.lyrics import read_lyrics_file
 from shantifier.types import LyricLine, Note, Phrase, ScoreNote, Shanty, Word
 
@@ -50,7 +56,8 @@ def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
     assert not [n for n in fiddle.notes if call_span[0] <= n.start < call_span[1] - 0.6]
     # The squeezebox chords land on the off-eighths in the crew lines (oom-pah).
     chords = next(i for i in arr.midi.instruments if i.name == "Squeezebox (chords)")
-    resp = [n.start for n in chords.notes if 8 * spb <= n.start < 12 * spb]
+    # (The squeezebox speaks a little early so that its slow attack lands on the beat.)
+    resp = [n.start + SQUEEZE_LEAD for n in chords.notes if 8 * spb <= n.start + SQUEEZE_LEAD < 12 * spb]
     assert resp and all(round(((t / spb) % 1) * 3) in (1, 2) for t in resp)
     # The jig keeps going under the shantyman: bodhran DUM-da-da and light stabs.
     drum = [h.time / spb for h in arr.hits if h.kind in ("bodhran", "tip") and 4 * spb <= h.time < 8 * spb]
@@ -190,7 +197,7 @@ def _form_plan(lines, style="6/8"):
     return Shanty(style, "dorian", 2, 112.0, bpb, sub, 2 * bpb, melody, phrases, chords, float(t + 2 * bpb))
 
 
-def test_form_splits_long_calls_and_uses_one_refrain():
+def test_form_echoes_the_line_when_no_line_repeats():
     from shantifier.form import shape
 
     words = "and every light along the road is fading in the mirror".split()
@@ -198,12 +205,30 @@ def test_form_splits_long_calls_and_uses_one_refrain():
     plan = _form_plan([("call", " ".join(words), long_call), ("call", "short line here", [(0, 1, "short"), (1, 1, "line"), (2, 1, "here")])])
     s = shape(plan, is_major=False)
     roles = [(p.role, p.text) for p in s.phrases]
-    assert [r for r, _ in roles] == ["call", "response", "call", "response", "call", "response"]
-    assert {t for r, t in roles if r == "response"} == {"Heave ho, and away!"}
+    # No breath and no comma in the long line, so it isn't cut mid-sentence;
+    # it is long enough to get its own answer, and so does the last line.
+    assert [r for r, _ in roles] == ["call", "response", "call", "response"]
+    # Nothing repeats, so the crew echoes the end of the line it answers.
+    for (r1, t1), (r2, t2) in zip(roles, roles[1:]):
+        if r2 == "response":
+            assert r1 == "call" and t1.endswith(t2) and 3 <= len(t2.split()) <= 9
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
-    # No two phrases overlap, and every word is still sung once.
+    # No two phrases overlap.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
     assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
+
+
+def test_form_splits_a_long_line_only_at_a_breath():
+    from shantifier.form import shape
+
+    words = "the wind blows cold, and every sail is torn across the bay".split()
+    notes = [(k * 1.0, 1.0, w) for k, w in enumerate(words)]  # 12 beats: 6 bars of 6/8
+    plan = _form_plan([("call", " ".join(words), notes)])
+    s = shape(plan, is_major=False)
+    calls = [p.text for p in s.phrases if p.role == "call"]
+    assert calls == ["the wind blows cold,", "and every sail is torn across the bay"]
+    # One lyric line: the crew doesn't answer between its halves.
+    assert [p.role for p in s.phrases] == ["call", "call", "response"]
 
 
 def test_form_hook_keeps_its_tune_but_sings_its_own_words():
@@ -227,7 +252,7 @@ def test_form_answer_is_one_bar_in_four_four():
     plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
     s = shape(plan, is_major=False)
     tag = s.phrases[1]
-    assert tag.text == "Heave ho, and away!" and tag.end_beat - tag.start_beat == 4
+    assert tag.refrain and tag.text == "a short line" and tag.end_beat - tag.start_beat == 4
 
 
 def test_form_starts_after_the_intro_even_when_the_song_sings_late():
@@ -237,3 +262,246 @@ def test_form_starts_after_the_intro_even_when_the_song_sings_late():
     plan.lead_in_beats = -20.0  # the offset a late first vocal used to leave here
     s = shape(plan, is_major=False)
     assert min(n.beat for n in s.melody) >= 4 and s.lead_in_beats >= 4
+
+
+def test_form_puts_early_pop_words_on_the_beat_and_gives_each_word_an_eighth():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    # "we're" sung an eighth before beat 1 and held across it (a pop
+    # anticipation), then "guess" squeezed into a sixteenth.
+    notes = [(0, 2 * third, "and"), (2 * third, 1.0, "we're"), (5 / 3, 1 / 6, "guess"), (11 / 6, 1.5, "gone")]
+    plan = _form_plan([("call", "and we're guess gone", notes)])
+    s = shape(plan, is_major=False)
+    sung = [n for n in s.melody if n.word and n.phrase == s.phrases[0].index]
+    for n in sung:
+        frac = n.beat % 1
+        held_over = n.beat + n.length > math.floor(n.beat) + 1 + 1e-6
+        assert not (abs(frac - 2 * third) < 1e-6 and held_over), n
+        assert n.length >= third - 1e-6, n
+    assert [n.word for n in sung] == ["and", "we're", "guess", "gone"]
+
+
+def test_settle_key_keeps_a_minor_tune_that_rests_on_its_third():
+    from shantifier.transform import settle_key
+    from shantifier.types import Analysis
+
+    # A minor: the tune lives on A, C and E but most phrases stop on C.
+    seq = [(57, 1.0), (60, 0.5), (64, 0.5), (60, 1.0)] * 6 + [(57, 2.0)]
+    notes, t = [], 0.0
+    for k, (p, d) in enumerate(seq):
+        notes.append(Note(t, t + d, p))
+        t += d + (0.6 if k % 4 == 3 else 0.0)  # a pause after each C: a phrase ends there
+    chroma = np.zeros((40, 12))
+    chroma[:, [9, 0, 4]] = 1.0  # the band plays A minor
+    chroma[:, 7] = 0.3
+    a = Analysis(44100, t, 100.0, [0.6 * k for k in range(40)], 0, 9, False, 0.05, 0.0, notes, chroma.tolist(), 4)
+    assert settle_key(a) == (9, False)
+
+
+def test_kokoro_keeps_j_and_ch_sounds_whole():
+    from shantifier.vocals.kokoro import syllabify_ipa
+
+    sylls = syllabify_ipa("mˈɛsɪdʒɪŋ")  # "messaging"
+    assert [s.onset for s in sylls][1:] == [["s"], ["d", "ʒ"]]
+    sylls = syllabify_ipa("wˈɑːtʃɪŋ")  # "watching"
+    assert sylls[1].onset == ["t", "ʃ"] and sylls[0].coda == []
+
+
+def test_form_chords_keep_moving_and_the_refrain_cadences():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    # A long line that keeps coming back to the home note: the band still moves.
+    words = "we sail the long road home tonight and every night we sail along the road".split()
+    pitches = [62, 64, 65, 67, 69, 65, 64, 62]
+    notes = [(k * 2 * third, 2 * third, w) for k, w in enumerate(words)]
+    plan = _form_plan([("call", " ".join(words), notes)])
+    for n, p in zip(plan.melody, pitches * 3):
+        n.pitch = p
+    s = shape(plan, is_major=False)
+    bpb = s.beats_per_bar
+    roots = {int(round(b / bpb)): c[0] % 12 for b, c in s.chords}
+    sung = sorted({int(n.beat // bpb) for n in s.melody if s.phrases[[p.index for p in s.phrases].index(n.phrase)].role == "call"})
+    run = best = 0
+    for a, b in zip(sung, sung[1:]):
+        run = run + 1 if roots[a] == roots[b] else 0
+        best = max(best, run)
+    assert best < 6  # never more than three changes' worth on one chord
+    tag = next(p for p in s.phrases if p.role == "response")
+    first = int(round(tag.start_beat / bpb))
+    # The answer opens on a chord that fits its first bar and ends on one
+    # that holds its last note: home, whenever the home chord holds it.
+    chords = dict((int(round(b / bpb)), c) for b, c in s.chords)
+    tune = sorted((n for n in s.melody if n.phrase == tag.index), key=lambda n: n.beat)
+    assert tune[0].pitch % 12 in {p % 12 for p in chords[first]}
+    end_chord = {p % 12 for p in chords[first + 1]}
+    assert tune[-1].pitch % 12 in end_chord
+    home = {(s.tonic + d) % 12 for d in (0, 3, 7)}
+    if tune[-1].pitch % 12 in home:
+        assert roots[first + 1] == s.tonic % 12
+
+
+def test_form_crew_answers_with_the_end_of_the_songs_own_hook():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    hook_words = "we will sail away tonight".split()
+    hook = [(k * 2 * third, 2 * third, w) for k, w in enumerate(hook_words)]
+
+    def verse(text):
+        return ("call", text, [(k * 2 * third, 2 * third, w) for k, w in enumerate(text.split())])
+
+    plan = _form_plan(
+        [verse("the wind is cold"), verse("the night is long"), verse("the sea is wide"), ("response", " ".join(hook_words), hook)]
+        + [verse("the stars are out"), verse("the moon is high"), verse("the ship is fast"), ("response", " ".join(hook_words), hook)]
+    )
+    hook_pitches = [60, 62, 64, 65, 67]
+    for n in plan.melody:
+        if n.phrase in (3, 7):
+            n.pitch = hook_pitches[hook_words.index(n.word)]
+    s = shape(plan, is_major=True)
+    roles = [p.role for p in s.phrases]
+    # A couplet, the crew's answer, the third line, then the chorus itself.
+    assert roles == ["call", "call", "response", "call", "response"] * 2
+    refrains = [p for p in s.phrases if p.refrain]
+    # The hook is short and starts after a rest: the crew sings all of it.
+    assert len(refrains) == 2 and {p.text for p in refrains} == {"we will sail away tonight"}
+    sung = [n for n in s.melody if n.phrase == refrains[0].index]
+    assert [n.word for n in sung] == hook_words
+    # The hook's own notes in the hook's own rhythm, and the band's chord
+    # under its last note holds that note (the tune isn't bent to the chord).
+    assert [n.pitch for n in sung] == hook_pitches
+    assert abs(sung[-1].beat + sung[-1].length - refrains[0].end_beat) < 1e-6
+    chord = max((c for c in s.chords if c[0] <= sung[-1].beat + 1e-6), key=lambda c: c[0])[1]
+    assert sung[-1].pitch % 12 in {p % 12 for p in chord}
+    # Each answer starts a pair of bars, with at most a bar's wait after
+    # the line it answers.
+    bpb = s.beats_per_bar
+    for r in refrains:
+        assert r.start_beat % (2 * bpb) == 0
+        before = max(p.end_beat for p in s.phrases if p.end_beat <= r.start_beat + 1e-6)
+        assert r.start_beat - before <= bpb + 1e-6
+
+
+def test_form_keeps_the_songs_own_tune():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    words = "oh the river runs so long and wide".split()
+    pitches = [64, 64, 64, 64, 67, 65, 64, 62]
+    notes = [(k * 2 * third, 2 * third, w) for k, w in enumerate(words)]
+    plan = _form_plan([("call", " ".join(words), notes)])
+    for n, p in zip(plan.melody, pitches):
+        n.pitch = p
+    s = shape(plan, is_major=True)
+    line = [n.pitch for n in s.melody if n.phrase == 0]
+    assert line == pitches  # a run of one note is the song's, and stays
+
+
+def test_lyric_sheet_answers_with_the_songs_hook():
+    from shantifier.lyrics import answer_words, hook_index, shanty_lyric_sheet
+    from shantifier.types import LyricLine
+
+    texts = ["the wind is cold", "the sea is wide", "we will sail away tonight", "the stars are out",
+             "the moon is high", "we will sail away tonight"]
+    assert hook_index(texts) == 2
+    assert answer_words("we will sail away tonight") == "away tonight"  # four syllables
+    lines = [LyricLine(t, k, k + 1) for k, t in enumerate(texts)]
+    roles = ["call", "call", "response", "call", "call", "response"]
+    sheet = shanty_lyric_sheet(lines[:2] + lines[3:5], ["call"] * 4)
+    assert "Roll" not in sheet and "Heave" not in sheet
+    assert shanty_lyric_sheet(lines, roles).count("CREW:") == 2
+
+
+def test_claps_can_render_to_their_own_file(tmp_path):
+    from shantifier.percussion import render_hits
+
+    hits = [Hit(0.5, "stomp", 1.0, 3), Hit(1.0, "clap", 1.0, 3)]
+    drums = render_hits(hits, 2.0, tmp_path / "p.wav", 22050, claps_wav=tmp_path / "c.wav")
+    d, sr = sf.read(drums)
+    c, _ = sf.read(tmp_path / "c.wav")
+    assert np.abs(d[int(0.5 * sr) : int(0.6 * sr)]).max() > 0.01 and np.abs(d[int(1.0 * sr) :]).max() < 1e-3
+    assert np.abs(c[: int(0.9 * sr)]).max() < 1e-6 and np.abs(c[int(1.0 * sr) : int(1.1 * sr)]).max() > 0.01
+
+
+def test_form_gives_a_chanted_line_a_tune():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    words = "people gonna hate let them do it shine like it ain't nothing".split()
+    rap = [(k * third, third, w) for k, w in enumerate(words)]  # every word on one note
+    plan = _form_plan([("call", " ".join(words), rap)])
+    s = shape(plan, is_major=False)
+    sung = [n.pitch for n in sorted(s.melody, key=lambda n: n.beat) if n.word and n.word in words]
+    assert len(set(sung)) >= 4
+    runs = [1]
+    for a, b in zip(sung, sung[1:]):
+        runs.append(runs[-1] + 1 if a == b else 1)
+    assert max(runs) <= 2
+    assert max(sung) - min(sung) >= 5  # it climbs to the fifth and back
+
+
+def test_form_short_calls_share_one_answer():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    short = lambda ws: [(k * 2 * third, 2 * third, w) for k, w in enumerate(ws.split())]  # noqa: E731
+    lines = [("call", t, short(t)) for t in ["haul the line", "make it fast", "pull the rope", "tie it down"]]
+    s = shape(_form_plan(lines), is_major=False)
+    assert [p.role for p in s.phrases] == ["call", "call", "response", "call", "call", "response"]
+
+
+def test_form_waits_for_the_end_of_the_sentence():
+    from shantifier.form import shape
+
+    third = 1 / 3
+
+    def line(text):
+        return ("call", text, [(k * 2 * third, 2 * third, w) for k, w in enumerate(text.split())])
+
+    plan = _form_plan([line("the wind is cold"), line("i am out of this habit"), line("of falling for you"), line("the sea is wide")])
+    s = shape(plan, is_major=True)
+    roles = [(p.role, p.text) for p in s.phrases]
+    # "of falling for you" finishes the line before it: no answer between them.
+    k = [t for _, t in roles].index("i am out of this habit")
+    assert roles[k + 1] == ("call", "of falling for you")
+    assert any(r == "response" for r, _ in roles[k + 2 :])
+
+
+def test_answer_is_a_whole_phrase_of_the_line():
+    from shantifier.form import _answer
+
+    words = "when the night comes down, we sail away tonight".split()
+    notes = [ScoreNote(beat=k * 1.0, length=1.0, pitch=60 + k, velocity=90, phrase=0, word=w) for k, w in enumerate(words)]
+    ans = _answer(notes, " ".join(words), 1 / 3)
+    assert " ".join(w for w, *_ in ans if w) == "we sail away tonight"
+    assert [p for _, p, *_ in ans] == [65, 66, 67, 68]
+
+
+def test_only_lone_tracker_spikes_move():
+    from shantifier.form import _despike
+
+    def ns(ps):
+        return [ScoreNote(beat=k, length=1.0, pitch=p, velocity=90, phrase=0) for k, p in enumerate(ps)]
+
+    assert [n.pitch for n in _despike(ns([60, 62, 82, 62, 60, 59]), 0, (0, 2, 4, 5, 7, 9, 11))] == [60, 62, 58, 62, 60, 59]
+    dip = [60, 62, 48, 50, 62, 60]  # a real octave dip of two notes stays
+    assert [n.pitch for n in _despike(ns(dip), 0, (0, 2, 4, 5, 7, 9, 11))] == dip
+    off = [60, 61, 63, 61, 60]  # off-scale notes stay as sung
+    assert [n.pitch for n in _despike(ns(off), 0, (0, 2, 4, 5, 7, 9, 11))] == off
+
+
+def test_crew_answer_sings_every_word_of_a_long_phrase():
+    from shantifier.form import _answer_rhythm, tag_notes
+
+    for style, most in (("6/8", 10), ("4/4", 7)):
+        for count in range(1, most + 1):
+            r = _answer_rhythm(count, style)
+            assert len(r) == count and all(b < c for (b, _), (c, _) in zip(r, r[1:]))
+    words = "and we will sail away from here tonight boys".split()
+    # Nine words, all crammed into the first beat: the rhythm must be rebuilt, not cut.
+    answer = [(w, 62 + k % 3, k * 0.05, 0.05) for k, w in enumerate(words)]
+    notes = tag_notes(answer, "6/8", 2, (0, 2, 3, 5, 7, 9, 10), 0, 4.0, 1 / 3)
+    sung = " ".join(n.word for n in sorted(notes, key=lambda n: n.beat) if n.word)
+    assert sung == " ".join(words)

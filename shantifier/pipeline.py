@@ -105,12 +105,16 @@ def run_pipeline(opts: PipelineOptions) -> Path:
 
     # 3. Analysis
     an_path = work / "analysis.json"
-    if not force and an_path.exists():
+    # Bumped when the analysis itself changes (v2: the melody tracker hears the
+    # whole vocal line), so an old work folder doesn't keep a stale melody.
+    an_key, akey = work / "analysis.key", "analysis-v2"
+    if not force and an_path.exists() and not _stage_changed(an_key, akey):
         log("Using cached analysis")
         analysis = Analysis.from_json(json.loads(an_path.read_text()))
     else:
         analysis = analysis_mod.analyse(stems["vocals"], stems["accompaniment"])
         an_path.write_text(json.dumps(analysis.to_json()))
+        an_key.write_text(akey)
 
     # 4. Lyrics
     lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)
@@ -191,10 +195,20 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     )
     arrangement.midi.write(str(band_mid))
     band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
-    perc_wav = render_hits(arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed)
+    clap_wav = work / "crew_claps.wav"
+    perc_wav = render_hits(
+        arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed, claps_wav=clap_wav
+    )
 
     # 9. Mix
-    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav)
+    lead_wav = work / "vocals_lead.wav"
+    # Only the lead stem written with these vocals (a newer vocal render
+    # by another backend leaves no lead stem of its own).
+    if vocal_wav is None or not lead_wav.exists() or lead_wav.stat().st_mtime < Path(vocal_wav).stat().st_mtime - 60:
+        lead_wav = None
+    final = mix(
+        band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav, lead_wav=lead_wav
+    )
     log(f"Wrote {final}")
     if opts.mp3:
         mp3 = to_mp3(final, final.with_suffix(".mp3"))

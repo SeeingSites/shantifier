@@ -16,9 +16,18 @@ def test_swing_turns_straight_eighths_into_long_short():
     assert math.isclose(swing(-0.5), -1 / 3)  # pickups before beat 0
 
 
-def test_major_song_goes_dorian_by_default():
-    assert resolve_mode("auto", True) == "dorian"
+def test_auto_mode_keeps_the_songs_tune():
+    from shantifier.types import Note
+
+    # A major tune that hardly touches its seventh goes Mixolydian (only the
+    # chords change); one that leans on it keeps its major scale; minor stays
+    # natural minor.
+    plain = [Note(k, k + 1, p) for k, p in enumerate([60, 62, 64, 65, 67, 64, 62, 60] * 3)]
+    leading = plain + [Note(30 + k, 31 + k, 71) for k in range(4)]
+    assert resolve_mode("auto", True, plain, 0) == "mixolydian"
+    assert resolve_mode("auto", True, leading, 0) == "keep"
     assert resolve_mode("auto", False) == "aeolian"
+    assert resolve_mode("dorian", True) == "dorian"
     f = pitch_mapper(0, True, "dorian")  # C major -> C Dorian
     assert f(64) == 63  # E -> Eb
     assert f(71) == 70  # B -> Bb

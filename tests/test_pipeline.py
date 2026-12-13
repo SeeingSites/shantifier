@@ -31,34 +31,32 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
     analysis = json.loads((tmp_path / "work" / demo_song.name / "analysis.json").read_text())
     assert abs(analysis["tempo"] - 112) < 3
     assert analysis["tonic"] == 0 and analysis["is_major"]  # C major
-    assert plan["mode"] == "dorian" and plan["style"] == "6/8"
-    from shantifier.form import CREW_TAGS
-
-    tag_phrases = {p["index"] for p in plan["phrases"] if p["text"] in CREW_TAGS}
+    assert plan["mode"] in ("mixolydian", "keep") and plan["style"] == "6/8"
+    tag_phrases = {p["index"] for p in plan["phrases"] if p["refrain"]}
     song_notes = [n for n in plan["melody"] if n["phrase"] not in tag_phrases]
     assert 80 <= len(song_notes) <= 100  # the tune has 88 notes (a few rushed words get their own)
     pcs = {n["pitch"] % 12 for n in plan["melody"]}
-    assert 3 in pcs and 4 not in pcs  # E became Eb
+    assert 4 in pcs and 3 not in pcs  # the tune keeps its major third
+    assert all(n["pitch"] == n["src_pitch"] for n in song_notes if n["src_pitch"] and n["pitch"] % 12 != 10)
     # The melody lands on the 6/8 grid (eighths = thirds of a beat).
     for n in plan["melody"]:
         assert abs(n["beat"] * 6 - round(n["beat"] * 6)) < 1e-6
     # First sung note on a downbeat; the choruses go to the crew.
     assert plan["melody"][0]["beat"] % 2 == 0
-    # Shanty form: long verse lines are split into two calls, the crew answers
-    # each call with the same refrain (or sings the chorus), and ends the song.
-    roles = [(p["role"], p["text"] in CREW_TAGS) for p in plan["phrases"]]
-    call, answer, chorus = ("call", False), ("response", True), ("response", False)
-    assert roles == ([call, answer] * 3 + [call, chorus, chorus]) * 2 + [answer]
-    assert {p["text"] for p in plan["phrases"] if p["text"] in CREW_TAGS} == {"Heave ho, and away!"}
+    # Shanty form: the shantyman sings the verse lines, the crew sings the
+    # song's own chorus; a verse that runs straight into the chorus needs no
+    # extra answer, and nothing is sung that isn't in the song.
+    roles = [(p["role"], p["refrain"]) for p in plan["phrases"]]
+    call, chorus = ("call", False), ("response", False)
+    assert roles == [call, call, chorus, chorus] * 2
     calls = [p["text"] for p in plan["phrases"] if p["role"] == "call"]
-    assert calls[:2] == ["The radio hums along the road", "tonight we're gone"]
+    assert calls[:2] == ["The radio hums along the road tonight we're gone", "And every light is fading in the mirror"]
     # Every line starts within half a bar of a bar line, and lines don't overlap.
     spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
     for (a0, a1), (b0, _) in zip(spans, spans[1:]):
         assert b0 >= a1 - 1e-6
     sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
     assert "CREW:      Oh we'll keep on driving" in sheet
-    assert "CREW:      Heave ho, and away!" in sheet
 
 
 @needs_fluidsynth

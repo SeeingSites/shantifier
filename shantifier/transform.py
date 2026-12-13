@@ -63,10 +63,20 @@ class TransformOptions:
     shanty_form: bool = True
 
 
-def resolve_mode(mode: str, is_major: bool) -> str:
-    if mode == "auto":
-        return "dorian" if is_major else "aeolian"
-    return mode
+def resolve_mode(mode: str, is_major: bool, notes: list[Note] | None = None, tonic: int = 0) -> str:
+    """The mode to sing in. ``auto`` keeps the song's own tune: a minor song
+    stays in natural minor (Aeolian, a common shanty mode); a major song goes
+    Mixolydian (the folk and shanty major, with a flat seventh) when its tune
+    hardly touches the seventh, so only the chords change, and otherwise keeps
+    its major scale, since flattening a seventh the tune leans on (or moving
+    to Dorian, which flattens the third too) changes the tune itself."""
+    if mode != "auto":
+        return mode
+    if not is_major:
+        return "aeolian"
+    total = sum(n.end - n.start for n in notes or []) or 1.0
+    seventh = sum(n.end - n.start for n in notes or [] if (n.pitch - tonic) % 12 == 11) / total
+    return "mixolydian" if seventh < 0.05 else "keep"
 
 
 def pitch_mapper(tonic: int, is_major: bool, mode: str):
@@ -153,9 +163,25 @@ def settle_key(analysis: Analysis) -> tuple[int, bool]:
         return hist[t] + 2.0 * final[t] + 0.5 * hist[(t + 7) % 12]
 
     other = (tonic + 3) % 12 if not major else (tonic + 9) % 12
-    if score(other) > 1.15 * score(tonic):
-        return other, not major
-    return tonic, major
+    if score(other) <= 1.15 * score(tonic):
+        return tonic, major
+    # Many phrases ending on the relative tonic isn't enough on its own (a
+    # minor tune often rests on its third): the switch must also fit the
+    # notes the tune and the band use about as well as the detected key.
+    from .analysis import _MAJOR, _MINOR
+
+    use = hist.copy()
+    if analysis.beat_chroma:
+        acc = np.asarray(analysis.beat_chroma, dtype=float).sum(axis=0)
+        use = use + acc / (acc.sum() + 1e-9)
+
+    def fit(t: int, maj: bool) -> float:
+        prof = np.roll(_MAJOR if maj else _MINOR, t)
+        return float(np.corrcoef(prof, use)[0, 1]) if use.std() > 0 else 0.0
+
+    if fit(other, not major) < fit(tonic, major) - 0.1:
+        return tonic, major
+    return other, not major
 
 
 def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOptions) -> Shanty:
@@ -167,7 +193,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     style = opts.style
     if style not in ("6/8", "4/4"):
         raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
-    mode = resolve_mode(opts.mode, analysis.is_major)
+    mode = resolve_mode(opts.mode, analysis.is_major, analysis.notes, analysis.tonic)
     pmap = pitch_mapper(analysis.tonic, analysis.is_major, mode)
     grid = BeatGrid(analysis.beat_times)
     meter = analysis.beats_per_bar
@@ -307,6 +333,8 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
     held most during it (or the nearest pitch around it). Notes that fall
     between words (ad-libs, "ooh"s) are dropped so every note is a syllable.
     A long syllable that the singer bent over two clear pitches keeps both.
+    A blip of pitch (under a tenth of a second) gives way to a steadier note
+    near the syllable before, when one is there.
     """
     words = [w for ln in lines if not ln.estimated for w in ln.words if w.end > w.start]
     if len(words) < 4 or not notes:
@@ -326,10 +354,20 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
             b = w.start + span * (j + 1) / n_syl
             over = [(min(b, n.end) - max(a, n.start), n) for n in notes if min(b, n.end) > max(a, n.start)]
             over.sort(key=lambda x: -x[0])
+            # A tracked note shorter than a tenth of a second is usually a
+            # slip on a consonant or a fading tail: a steadier note under the
+            # syllable near the last one sung wins.
             if over:
                 pitch = over[0][1].pitch
+                if over[0][1].end - over[0][1].start < 0.1 and out:
+                    steady = [
+                        n for _, n in over if n.end - n.start >= 0.1 and abs(n.pitch - out[-1].pitch) <= 4
+                    ]
+                    if steady:
+                        pitch = steady[0].pitch
             else:
-                near = min(notes, key=lambda n: min(abs(n.start - b), abs(n.end - a)))
+                pool = [n for n in notes if n.end - n.start >= 0.1] or notes
+                near = min(pool, key=lambda n: min(abs(n.start - b), abs(n.end - a)))
                 gap = min(abs(near.start - b), abs(near.end - a))
                 pitch = out[-1].pitch if out and (gap > 1.0 or abs(out[-1].end - a) < 0.3) else near.pitch
             out.append(Note(a, b, pitch, 90))
@@ -343,30 +381,64 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
     return out
 
 
+def _word_notes(ns: list[ScoreNote], words, keep_rest: bool = True) -> None:
+    """Put ``words`` (timed, in order) on ``ns``: each note takes the word it
+    overlaps most, quick words with no note of their own ride on the next
+    one, and a word that runs on over a later note leaves that note a held
+    syllable (""). With ``keep_rest``, words left over at the end go on the
+    last worded note, so a line's words always stay on that line."""
+    wi = 0  # first word not yet sung
+    last = -1  # index of the word on the previous note
+    for nt in ns:
+        best, best_ov = -1, 0.0
+        j = max(0, last)
+        while j < len(words) and words[j].start <= nt.src_end + 0.1:
+            w = words[j]
+            ov = min(nt.src_end, w.end + 0.1) - max(nt.src_start, w.start - 0.1)
+            if ov > best_ov:
+                best, best_ov = j, ov
+            j += 1
+        if best < 0:
+            continue
+        if best == last:
+            nt.word = ""  # held syllable
+        else:
+            nt.word = " ".join(w.text for w in words[max(wi, last + 1) : best + 1])
+            wi = best + 1
+        last = best
+    if keep_rest and wi < len(words):
+        rest = " ".join(w.text for w in words[wi:])
+        worded = [n for n in ns if n.word] or ns[-1:]
+        if worded:
+            worded[-1].word = (worded[-1].word + " " + rest).strip()
+
+
 def assign_words(notes: list[ScoreNote], lines: list[LyricLine], phrases: list[Phrase]) -> None:
-    """Put a lyric word (or "" for a held syllable) on each melody note."""
-    timed_words = [w for ln in lines if not ln.estimated for w in ln.words]
-    if timed_words:
-        wi = 0  # first word not yet sung
-        last = -1  # index of the word on the previous note
-        for nt in notes:
-            best, best_ov = -1, 0.0
-            j = max(0, last)
-            while j < len(timed_words) and timed_words[j].start <= nt.src_end + 0.1:
-                w = timed_words[j]
-                ov = min(nt.src_end, w.end + 0.1) - max(nt.src_start, w.start - 0.1)
-                if ov > best_ov:
-                    best, best_ov = j, ov
-                j += 1
-            if best < 0:
+    """Put a lyric word (or "" for a held syllable) on each melody note.
+
+    With lyric lines behind the phrases, each phrase only sings its own
+    line's words (a line no note fell in rides on the next phrase), so a
+    word can't slip into the line before or after it."""
+    by_phrase: dict[int, list[ScoreNote]] = {}
+    for n in notes:
+        by_phrase.setdefault(n.phrase, []).append(n)
+    sung = [ph for ph in sorted(phrases, key=lambda p: p.start_beat) if ph.index in by_phrase]
+    per_line = bool(sung) and all(
+        ph.line is not None and 0 <= ph.line < len(lines) for ph in sung
+    ) and all(a.line < b.line for a, b in zip(sung, sung[1:]))
+    if per_line:
+        prev = -1
+        for ph in sung:
+            if lines[ph.line].estimated:
+                prev = ph.line
                 continue
-            if best == last:
-                nt.word = ""  # held syllable
-            else:
-                # Words too quick to get a note of their own ride on this one.
-                nt.word = " ".join(w.text for w in timed_words[max(wi, last + 1) : best + 1])
-                wi = best + 1
-            last = best
+            words = [w for li in range(prev + 1, ph.line + 1) if not lines[li].estimated for w in lines[li].words]
+            _word_notes(by_phrase[ph.index], words)
+            prev = ph.line
+    else:
+        timed_words = [w for ln in lines if not ln.estimated for w in ln.words]
+        if timed_words:
+            _word_notes(notes, timed_words, keep_rest=False)
     # Lines whose word times are guesses: spread the words over that phrase's notes.
     for ph in phrases:
         if ph.line is None or not (0 <= ph.line < len(lines)) or not lines[ph.line].estimated:
