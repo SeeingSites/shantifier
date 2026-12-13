@@ -81,6 +81,7 @@ def mix(
     out_wav: Path,
     vocal_gain_db: float = 0.0,
     perc_wav: Path | None = None,
+    clap_wav: Path | None = None,
 ) -> Path:
     """Mix band, crew percussion and vocals into one stereo file.
 
@@ -92,10 +93,13 @@ def mix(
     band, sr = read_audio(band_wav)
     band = _stereo(band)
     stems = [band]
-    perc = voc = None
+    perc = voc = claps = None
     if perc_wav is not None and Path(perc_wav).exists():
         perc = _stereo(read_audio(perc_wav, sr=sr)[0])
         stems.append(perc)
+    if perc is not None and clap_wav is not None and Path(clap_wav).exists():
+        claps = _stereo(read_audio(clap_wav, sr=sr)[0])
+        stems.append(claps)
     if vocal_wav is not None and Path(vocal_wav).exists():
         voc = _stereo(read_audio(vocal_wav, sr=sr)[0])
         stems.append(voc)
@@ -106,8 +110,10 @@ def mix(
     wet_send = band * 0.08
     if perc is not None:
         perc = fit_length(perc, n)
-        perc = perc * (PERC_LEVEL * rb / (_rms(perc) + 1e-9))
-        wet_send = wet_send + perc * 0.3
+        claps = fit_length(claps, n) if claps is not None else np.zeros_like(perc)
+        g = PERC_LEVEL * rb / (_rms(perc + claps) + 1e-9)
+        perc, claps = perc * g, claps * g
+        wet_send = wet_send + (perc + claps) * 0.3
     if voc is not None:
         voc = fit_length(voc, n)
         # A touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung).
@@ -123,11 +129,12 @@ def mix(
         sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
         presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
         dry = (dry - CARVE * env[:, None] * presence) * (1.0 - DUCK * env)[:, None] + voc
-        if perc is not None:  # the claps and bodhran tips step out of the words' way too
+        if perc is not None:  # the bodhran tips step out of the words' way too (the claps don't:
+            # a clap is too short to cover a word, and carving takes away its snap)
             perc = perc - CARVE * env[:, None] * signal.sosfiltfilt(sos, perc, axis=0)
         wet_send = wet_send + voc * 0.22
     if perc is not None:
-        dry = dry + perc  # the stomps and bodhran keep their level under the voices
+        dry = dry + perc + claps  # the stomps and bodhran keep their level under the voices
     out = dry + room_reverb(wet_send, sr)
     out = _compress(out, sr)
     peak = np.abs(out).max()

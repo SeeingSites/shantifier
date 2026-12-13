@@ -153,9 +153,25 @@ def settle_key(analysis: Analysis) -> tuple[int, bool]:
         return hist[t] + 2.0 * final[t] + 0.5 * hist[(t + 7) % 12]
 
     other = (tonic + 3) % 12 if not major else (tonic + 9) % 12
-    if score(other) > 1.15 * score(tonic):
-        return other, not major
-    return tonic, major
+    if score(other) <= 1.15 * score(tonic):
+        return tonic, major
+    # Many phrases ending on the relative tonic isn't enough on its own (a
+    # minor tune often rests on its third): the switch must also fit the
+    # notes the tune and the band use about as well as the detected key.
+    from .analysis import _MAJOR, _MINOR
+
+    use = hist.copy()
+    if analysis.beat_chroma:
+        acc = np.asarray(analysis.beat_chroma, dtype=float).sum(axis=0)
+        use = use + acc / (acc.sum() + 1e-9)
+
+    def fit(t: int, maj: bool) -> float:
+        prof = np.roll(_MAJOR if maj else _MINOR, t)
+        return float(np.corrcoef(prof, use)[0, 1]) if use.std() > 0 else 0.0
+
+    if fit(other, not major) < fit(tonic, major) - 0.1:
+        return tonic, major
+    return other, not major
 
 
 def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOptions) -> Shanty:

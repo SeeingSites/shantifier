@@ -49,7 +49,7 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
     roles = [(p["role"], p["text"] in CREW_TAGS) for p in plan["phrases"]]
     call, answer, chorus = ("call", False), ("response", True), ("response", False)
     assert roles == ([call, answer] * 3 + [call, chorus, chorus]) * 2 + [answer]
-    assert {p["text"] for p in plan["phrases"] if p["text"] in CREW_TAGS} == {"Heave ho, and away!"}
+    assert {p["text"] for p in plan["phrases"] if p["text"] in CREW_TAGS} == {"Roll, boys, roll and go!"}
     calls = [p["text"] for p in plan["phrases"] if p["role"] == "call"]
     assert calls[:2] == ["The radio hums along the road", "tonight we're gone"]
     # Every line starts within half a bar of a bar line, and lines don't overlap.
@@ -58,7 +58,7 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
         assert b0 >= a1 - 1e-6
     sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
     assert "CREW:      Oh we'll keep on driving" in sheet
-    assert "CREW:      Heave ho, and away!" in sheet
+    assert "CREW:      Roll, boys, roll and go!" in sheet
 
 
 @needs_fluidsynth

@@ -191,10 +191,13 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     )
     arrangement.midi.write(str(band_mid))
     band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
-    perc_wav = render_hits(arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed)
+    clap_wav = work / "crew_claps.wav"
+    perc_wav = render_hits(
+        arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed, claps_wav=clap_wav
+    )
 
     # 9. Mix
-    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav)
+    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav)
     log(f"Wrote {final}")
     if opts.mp3:
         mp3 = to_mp3(final, final.with_suffix(".mp3"))

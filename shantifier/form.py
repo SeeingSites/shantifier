@@ -14,7 +14,7 @@ rebuilds the timeline the way a shanty is sung:
 * A shantyman line longer than four bars is split at the word nearest its
   middle (again, until every part is four bars or less) into short calls.
 * After each shantyman call that is not followed by the crew, the crew
-  answers with the same short refrain ("Heave ho, and away!"), so the song
+  answers with the same short refrain ("Roll, boys, roll and go!"), so the song
   trades call and response the whole way through. The shantyman's next
   pickup may cut the refrain's last note short, as singers overlap.
 * The hook is sung to the same tune and chords every time it comes back,
@@ -42,8 +42,10 @@ from .types import Phrase, ScoreNote, Shanty
 # stressed STRONG STRONG STRONG weak STRONG, so any of them fits the tune.
 # A song uses one of them (``refrain``) every time, as a shanty does. ("Way,
 # hey" is the classic, but the voice can't make "way" and "hey" carry over a
-# band: a speech recognizer hears other words. "Heave ho" comes through best.)
-CREW_TAGS = ["Heave ho, and away!", "Haul, boys, and away!", "Roll, boys, roll and go!", "Pull, boys, pull away!"]
+# band: a speech recognizer hears other words. "Roll, boys, roll and go!",
+# the answer of the old shanty "Sally Brown", comes through best: about four
+# words in five; "Heave ho" loses its soft h and is heard as "Eve".)
+CREW_TAGS = ["Roll, boys, roll and go!", "Heave ho, and away!", "Haul, boys, and away!", "Pull, boys, pull away!"]
 
 # (beat, length, scale degree index) per syllable, per style. Degree index:
 # 0 = tonic, 2 = third, 4 = fifth, 1 = second (of the mode's scale).
@@ -270,6 +272,33 @@ def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> lis
         n.length = max(step / 2, min(n.length, max_hold))
     for a, b in zip(ns, ns[1:]):
         a.length = max(step / 2, min(a.length, b.beat - a.beat))
+    # A sung word needs at least an eighth (a sixteenth swallows it): take
+    # the time from a long next note, or push the rest of the line on.
+    for i, a in enumerate(ns):
+        if not a.word or a.length >= step - 1e-6:
+            continue
+        d = step - a.length
+        a.length = step
+        if i + 1 < len(ns) and ns[i + 1].length - d >= step - 1e-6:
+            ns[i + 1].beat += d
+            ns[i + 1].length -= d
+        else:
+            for n in ns[i + 1 :]:
+                n.beat += d
+    # Pop singers anticipate the beat (start a word an eighth early and hold
+    # it across); a shanty lands its words on the beat. Move such notes onto
+    # the beat and let the note before hold on to fill the gap.
+    for i, n in enumerate(ns):
+        nxt = math.ceil(n.beat - 1e-6)
+        early = nxt - n.beat
+        if early < 1e-6 or early > step + 1e-6 or n.beat + n.length < nxt + step / 2 - 1e-6:
+            continue
+        if n.length - early < step - 1e-6:
+            continue
+        if i > 0 and abs(ns[i - 1].beat + ns[i - 1].length - n.beat) < 1e-6:
+            ns[i - 1].length = min(max_hold, ns[i - 1].length + early)
+        n.beat += early
+        n.length -= early
     # Close pauses longer than a bar inside the line.
     for i in range(1, len(ns)):
         gap = ns[i].beat - (ns[i - 1].beat + ns[i - 1].length)
@@ -315,10 +344,18 @@ def tag_notes(text: str, style: str, tonic: int, scale: tuple[int, ...], center:
 
 
 def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_major: bool):
-    """Chords from the mode, two bars at a time, chosen to fit the tune."""
+    """Chords from the mode, chosen to fit the tune and to keep moving.
+
+    One chord per two bars of 6/8 (four beats), one per bar of 4/4. A shanty
+    band changes chord even when the source song sat on one (I-IV-V, or
+    i-VII and i-v in the minor modes), so a chord held longer than two
+    changes in a row costs a little more each time. The crew's refrain is a
+    cadence: the dominant under "Roll, boys", home under "roll and go".
+    """
     bpb = s.beats_per_bar
     cands = chord_set(s.mode, is_major)
     home = cands[0]
+    dominant = next((c for c in cands if c[0] in ("V", "v")), None)
     per_bar = [[0.0] * 12 for _ in range(total_bars)]
     for n in melody:
         for bar in range(int(n.beat // bpb), int(math.ceil((n.beat + n.length) / bpb))):
@@ -328,12 +365,16 @@ def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_m
                     w = ov * (1.5 if abs(n.beat - bar * bpb) < 1e-6 else 1.0)
                     per_bar[bar][n.pitch % 12] += w
     names = [home] * total_bars
-    prev = home[0]
+    step = 2 if bpb < 4 else 1
+    prev, run = home[0], 0
     for first, n_bars, kind in blocks:
         if kind == "tag":
-            continue  # the refrain sits on the home chord
-        for b in range(first, min(total_bars, first + n_bars), 2):
-            span = range(b, min(first + n_bars, b + 2, total_bars))
+            if dominant is not None and n_bars >= 2 and first < total_bars:
+                names[first] = dominant
+            prev, run = home[0], 1
+            continue
+        for b in range(first, min(total_bars, first + n_bars), step):
+            span = range(b, min(first + n_bars, b + step, total_bars))
             mel = [sum(per_bar[x][pc] for x in span) for pc in range(12)]
             tot = sum(mel) + 1e-9
             best = None
@@ -341,15 +382,17 @@ def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_m
                 pcs = {(s.tonic + i) % 12 for i in iv}
                 fit = sum(mel[pc] for pc in pcs) / tot
                 clash = sum(mel[pc] for pc in range(12) if pc not in pcs) / tot
-                score = fit - 0.5 * clash + (0.12 if name in ("i", "I") else 0.0) + (0.05 if name == prev else 0.0)
+                score = fit - 0.5 * clash + (0.12 if name in ("i", "I") else 0.0)
+                if name == prev:
+                    score += 0.05 - 0.15 * max(0, run - 1)
                 if name in ("IV", "iv", "v", "V", "VII"):
                     score += 0.03
                 if best is None or score > best[0]:
                     best = (score, name, iv)
             for x in span:
                 names[x] = (best[1], best[2])
+            run = run + 1 if best[1] == prev else 1
             prev = best[1]
-    # Lines end on the home chord when the tune lands there.
     return [(float(bar * bpb), voice_chord(s.tonic, iv)) for bar, (_, iv) in enumerate(names)]
 
 

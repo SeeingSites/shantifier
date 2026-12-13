@@ -57,17 +57,22 @@ How the song is changed, and what is kept:
   and seventh drop a semitone), which gives the modal, salt-water sound. Minor
   songs stay in natural minor. When the key finder can't tell a major key from
   its relative minor, the tune decides: the note its phrases come to rest on
-  is home. `--mode` picks Dorian, Aeolian, Mixolydian or keeps the original.
-  Chords are re-picked from the new mode two bars at a time, to fit the tune.
+  is home, as long as that key also fits the notes the tune and band use.
+  `--mode` picks Dorian, Aeolian, Mixolydian or keeps the original.
+  Chords are re-picked from the new mode to fit the tune, one every two bars
+  of 6/8 or every bar of 4/4, and they keep moving (I-IV-V, or i-VII and i-v
+  in the minor modes) even when the song sat on one chord.
 - **Shanty form.** The lines are laid out the way a shanty is sung, not where
   the song had them: each line starts on a bar line, lines take two or four
   bars, no word is held longer than a bar, and rushed words get at least an
-  eighth note per syllable. Lines the song repeats (its chorus or hook) go to
+  eighth note per syllable. Words a pop singer sings an eighth early and holds
+  across the beat are moved onto the beat. Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time, with the whole
   company (shantyman and crew) on them. A shantyman line longer than four bars
   is split into two short calls. After each call (unless the chorus comes
-  next) the crew answers with the same short refrain, "Heave ho, and away!"
-  (two bars of 6/8, one of 4/4), and the song ends on one.
+  next) the crew answers with the same short refrain, "Roll, boys, roll and go!"
+  (two bars of 6/8, one of 4/4) over a dominant-to-home cadence, and the song
+  ends on one.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
@@ -185,7 +190,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   lyrics.
 - The work folder keeps everything in between: `stems/`, `analysis.json`,
   `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`,
-  `band.wav`, `crew_percussion.wav`, `vocals_shanty.wav`.
+  `band.wav`, `crew_percussion.wav`, `crew_claps.wav`, `vocals_shanty.wav`.
 
 ## Vocals
 

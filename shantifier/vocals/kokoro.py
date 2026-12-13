@@ -128,6 +128,17 @@ def word_ipa(word: str, lang: str = "en-us") -> str:
     return "".join(ch for ch in ipa if ch in tk.vocab and ch != " ")
 
 
+def _affricates(cons: list[str]) -> list[str]:
+    """Keep "dʒ" and "tʃ" together: they are one sound and start a syllable whole."""
+    out: list[str] = []
+    for c in cons:
+        if out and out[-1] in ("d", "t") and c in ("ʒ", "ʃ"):
+            out[-1] += c
+        else:
+            out.append(c)
+    return out
+
+
 def syllabify_ipa(ipa: str) -> list[Syllable]:
     """Split one word's IPA into syllables (onset, nucleus, coda)."""
     chars = list(ipa)
@@ -153,13 +164,13 @@ def syllabify_ipa(ipa: str) -> list[Syllable]:
         if k == 0:
             onset, coda_prev = cluster, []
         else:
-            cons = [c for c in cluster if c not in STRESS]
+            cons = _affricates([c for c in cluster if c not in STRESS])
             stress = [c for c in cluster if c in STRESS]
             take = 0 if not cons else 1
             if len(cons) >= 2 and "".join(cons[-2:]) in GOOD_ONSETS:
                 take = 2
-            onset = stress + cons[len(cons) - take :]
-            coda_prev = cons[: len(cons) - take]
+            onset = stress + list("".join(cons[len(cons) - take :]))
+            coda_prev = list("".join(cons[: len(cons) - take]))
         if sylls:
             sylls[-1].coda.extend(coda_prev)
         sylls.append(Syllable(list(onset), "".join(chars[a:b]), []))
@@ -260,7 +271,7 @@ class KokoroSinger:
         ends, t0 = self._timeline(seg, groups, nat)
         # Seconds -> whole frames, rounding the boundaries so nothing drifts.
         bounds = np.round((np.array(ends) - t0) / FRAME).astype(int)
-        lead_in, tail = 2, 6
+        lead_in, tail = self.lead_in, 6
         durs = np.diff(np.concatenate([[0], bounds])).clip(0)
         tokens, durs = self._split_long(tokens, durs)
         ids = [0] + [self.vocab[t] for t, _ in tokens] + [0]
@@ -276,6 +287,9 @@ class KokoroSinger:
         return audio.astype(np.float32), start + singer.delay
 
     max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "12"))
+    # Half a second of silence before each phrase: with less, the model
+    # swallows the phrase's first consonant ("Roll" is heard as "All").
+    lead_in = int(os.environ.get("SHANTIFIER_KOKORO_LEADIN", "20"))
 
     def _split_long(self, tokens, durs):
         """Kokoro blurs a single phoneme held much longer than speech ever

@@ -199,7 +199,7 @@ def test_form_splits_long_calls_and_uses_one_refrain():
     s = shape(plan, is_major=False)
     roles = [(p.role, p.text) for p in s.phrases]
     assert [r for r, _ in roles] == ["call", "response", "call", "response", "call", "response"]
-    assert {t for r, t in roles if r == "response"} == {"Heave ho, and away!"}
+    assert {t for r, t in roles if r == "response"} == {"Roll, boys, roll and go!"}
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
     # No two phrases overlap, and every word is still sung once.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
@@ -227,7 +227,7 @@ def test_form_answer_is_one_bar_in_four_four():
     plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
     s = shape(plan, is_major=False)
     tag = s.phrases[1]
-    assert tag.text == "Heave ho, and away!" and tag.end_beat - tag.start_beat == 4
+    assert tag.text == "Roll, boys, roll and go!" and tag.end_beat - tag.start_beat == 4
 
 
 def test_form_starts_after_the_intro_even_when_the_song_sings_late():
@@ -237,3 +237,83 @@ def test_form_starts_after_the_intro_even_when_the_song_sings_late():
     plan.lead_in_beats = -20.0  # the offset a late first vocal used to leave here
     s = shape(plan, is_major=False)
     assert min(n.beat for n in s.melody) >= 4 and s.lead_in_beats >= 4
+
+
+def test_form_puts_early_pop_words_on_the_beat_and_gives_each_word_an_eighth():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    # "we're" sung an eighth before beat 1 and held across it (a pop
+    # anticipation), then "guess" squeezed into a sixteenth.
+    notes = [(0, 2 * third, "and"), (2 * third, 1.0, "we're"), (5 / 3, 1 / 6, "guess"), (11 / 6, 1.5, "gone")]
+    plan = _form_plan([("call", "and we're guess gone", notes)])
+    s = shape(plan, is_major=False)
+    sung = [n for n in s.melody if n.word and n.phrase == s.phrases[0].index]
+    for n in sung:
+        frac = n.beat % 1
+        held_over = n.beat + n.length > math.floor(n.beat) + 1 + 1e-6
+        assert not (abs(frac - 2 * third) < 1e-6 and held_over), n
+        assert n.length >= third - 1e-6, n
+    assert [n.word for n in sung] == ["and", "we're", "guess", "gone"]
+
+
+def test_settle_key_keeps_a_minor_tune_that_rests_on_its_third():
+    from shantifier.transform import settle_key
+    from shantifier.types import Analysis
+
+    # A minor: the tune lives on A, C and E but most phrases stop on C.
+    seq = [(57, 1.0), (60, 0.5), (64, 0.5), (60, 1.0)] * 6 + [(57, 2.0)]
+    notes, t = [], 0.0
+    for k, (p, d) in enumerate(seq):
+        notes.append(Note(t, t + d, p))
+        t += d + (0.6 if k % 4 == 3 else 0.0)  # a pause after each C: a phrase ends there
+    chroma = np.zeros((40, 12))
+    chroma[:, [9, 0, 4]] = 1.0  # the band plays A minor
+    chroma[:, 7] = 0.3
+    a = Analysis(44100, t, 100.0, [0.6 * k for k in range(40)], 0, 9, False, 0.05, 0.0, notes, chroma.tolist(), 4)
+    assert settle_key(a) == (9, False)
+
+
+def test_kokoro_keeps_j_and_ch_sounds_whole():
+    from shantifier.vocals.kokoro import syllabify_ipa
+
+    sylls = syllabify_ipa("mˈɛsɪdʒɪŋ")  # "messaging"
+    assert [s.onset for s in sylls][1:] == [["s"], ["d", "ʒ"]]
+    sylls = syllabify_ipa("wˈɑːtʃɪŋ")  # "watching"
+    assert sylls[1].onset == ["t", "ʃ"] and sylls[0].coda == []
+
+
+def test_form_chords_keep_moving_and_the_refrain_cadences():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    # A long line that keeps coming back to the home note: the band still moves.
+    words = "we sail the long road home tonight and every night we sail along the road".split()
+    pitches = [62, 64, 65, 67, 69, 65, 64, 62]
+    notes = [(k * 2 * third, 2 * third, w) for k, w in enumerate(words)]
+    plan = _form_plan([("call", " ".join(words), notes)])
+    for n, p in zip(plan.melody, pitches * 3):
+        n.pitch = p
+    s = shape(plan, is_major=False)
+    bpb = s.beats_per_bar
+    roots = {int(round(b / bpb)): c[0] % 12 for b, c in s.chords}
+    sung = sorted({int(n.beat // bpb) for n in s.melody if s.phrases[[p.index for p in s.phrases].index(n.phrase)].role == "call"})
+    run = best = 0
+    for a, b in zip(sung, sung[1:]):
+        run = run + 1 if roots[a] == roots[b] else 0
+        best = max(best, run)
+    assert best < 6  # never more than three changes' worth on one chord
+    tag = next(p for p in s.phrases if p.role == "response")
+    first = int(round(tag.start_beat / bpb))
+    assert roots[first] == (s.tonic + 7) % 12 and roots[first + 1] == s.tonic % 12
+
+
+def test_claps_can_render_to_their_own_file(tmp_path):
+    from shantifier.percussion import render_hits
+
+    hits = [Hit(0.5, "stomp", 1.0, 3), Hit(1.0, "clap", 1.0, 3)]
+    drums = render_hits(hits, 2.0, tmp_path / "p.wav", 22050, claps_wav=tmp_path / "c.wav")
+    d, sr = sf.read(drums)
+    c, _ = sf.read(tmp_path / "c.wav")
+    assert np.abs(d[int(0.5 * sr) : int(0.6 * sr)]).max() > 0.01 and np.abs(d[int(1.0 * sr) :]).max() < 1e-3
+    assert np.abs(c[: int(0.9 * sr)]).max() < 1e-6 and np.abs(c[int(1.0 * sr) : int(1.1 * sr)]).max() > 0.01
