@@ -76,15 +76,18 @@ How the song is changed, and what is kept:
   fifth and back down). Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time, with the whole
   company (shantyman and crew) on them. A shantyman line longer than four bars
-  is split into two short calls. After each call (unless the chorus comes
-  next, or the call is short and so is the next one: two short calls share
-  an answer) the crew answers with the same short refrain, taken from the
-  song: the end of its hook (the line it repeats most, or its last line),
-  three to seven notes starting at a natural break, sung to the hook's own
-  notes (two bars of 6/8, one of 4/4) and ending on the home chord. So a song
-  whose hook is "why do you always take and never give" gets the crew
-  answering "always take and never give" after each call, and the song ends
-  on it.
+  is split in two at a breath or a comma (never mid-phrase). The shantyman's
+  other lines come in pairs, and after each pair (or a single long line, or
+  the last line, but never just before the chorus) the crew answers, no more
+  than a bar after him. The answer is the end of the song's own hook (the
+  line it repeats most): three to seven notes starting at a natural break,
+  sung to the hook's own notes and rhythm in two bars of 6/8 (one of 4/4),
+  with the band's chord holding its last note. So a song whose hook is "why
+  do you always take and never give" gets the crew answering "always take
+  and never give". A song that repeats no line has no hook, so the crew
+  echoes the end of the shantyman's own line instead, the way a crew
+  repeats the shantyman. Off-scale notes move a semitone into the scale the
+  way the tune was going, and pitch-tracker slips are left out.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
@@ -92,8 +95,9 @@ How the song is changed, and what is kept:
   bass and bodhran come in. Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
   on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
-  claps, and the squeezebox and fiddle doubling the tune, with a tin whistle
-  on the last chorus. It ends on a held chord and one last stamp. The bodhran,
+  claps, and the squeezebox and fiddle doubling the tune on the choruses
+  (the crew's short answer stays theirs alone, a little louder), with a tin
+  whistle on the last chorus. It ends on a held chord and one last stamp. The bodhran,
   stamps and claps are synthesised, not samples.
 - **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
   one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
@@ -373,7 +377,7 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  form.py              shanty form: lines on bar lines, short calls, the crew answering with the song's hook
+  form.py              shanty form: lines on bar lines, calls in pairs, the crew answering with the song's hook or an echo
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)
