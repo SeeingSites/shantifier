@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from . import analysis as analysis_mod
-from .arrange import ArrangeOptions, build_midi, melody_midi
+from .arrange import ArrangeOptions, build_arrangement, melody_midi
 from .download import content_id, fetch_audio, is_url, normalize_source, slug_for
-from .lyrics import lines_to_json, read_lyrics_file, shanty_lyric_sheet, transcribe
+from .lyrics import (
+    lines_to_json,
+    read_lyrics_file,
+    shanty_lyric_sheet,
+    sung_lyric_sheet,
+    transcribe,
+)
+from .percussion import render_hits
 from .render import find_soundfont, mix, render_midi, to_mp3
 from .separate import separate, stems_from_dir
 from .transform import TransformOptions, build_shanty
 from .types import Analysis, LyricLine
 from .util import log
-from .vocals import VocalContext, get_backend
+from .vocals import VocalContext, get_backend, kokoro_installed
 
 SAMPLE_RATE = 44100
 
@@ -34,7 +41,8 @@ class PipelineOptions:
     whisper_model: str = "small"
     language: str | None = None
     transform: TransformOptions = field(default_factory=TransformOptions)
-    vocals: str = "none"
+    vocals: str = "auto"
+    fetch_voice: bool = False  # with vocals="auto", download the Kokoro voice if it's missing
     vocal_cmd: str | None = None
     vocal_options: dict = field(default_factory=dict)
     vocal_gain_db: float = 0.0
@@ -107,7 +115,9 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     # 4. Lyrics
     lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)
 
-    # 5. Shanty plan
+    # 5. Shanty plan (re-timing the original singer needs the original timeline)
+    if opts.vocals == "retime" and opts.transform.shanty_form:
+        opts.transform = replace(opts.transform, shanty_form=False)
     shanty = build_shanty(analysis, lines, opts.transform)
     (work / "shanty.json").write_text(json.dumps(asdict(shanty), indent=1))
     spb = 60.0 / shanty.bpm
@@ -122,9 +132,13 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     title = title_file.read_text().strip() if title_file.exists() else ""
     sheet = None
     if lines:
-        roles = _roles_for_lines(lines, shanty)
         sheet = work / "lyrics_shanty.txt"
-        sheet.write_text(shanty_lyric_sheet(lines, roles, title=(title + " (shanty)") if title else ""))
+        head = (title + " (shanty)") if title else ""
+        if opts.transform.shanty_form and any(p.text for p in shanty.phrases):
+            sheet.write_text(sung_lyric_sheet(shanty.phrases, title=head))
+        else:
+            roles = _roles_for_lines(lines, shanty)
+            sheet.write_text(shanty_lyric_sheet(lines, roles, title=head))
     mel_mid = work / "melody.mid"
     melody_midi(shanty).write(str(mel_mid))
     roles_by_phrase = {p.index: p.role for p in shanty.phrases}
@@ -147,7 +161,11 @@ def run_pipeline(opts: PipelineOptions) -> Path:
 
     # 7. Vocals
     total_seconds = shanty.total_beats * spb + 2.5
+    if opts.vocals == "auto" and opts.fetch_voice and not kokoro_installed():
+        _fetch_kokoro()
     backend = get_backend(opts.vocals, vocal_cmd=opts.vocal_cmd)
+    if opts.vocals == "auto" and backend.name == "none":
+        log("No singing voice installed, so this shanty is instrumental. Install one with: shantify-voice install kokoro")
     credit = work / "vocals_credit.txt"
     credit.unlink(missing_ok=True)
     vocal_wav = backend.render(
@@ -164,18 +182,19 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         )
     )
 
-    # 8. Band
+    # 8. Band: fresh MIDI arrangement plus the crew's stomps and claps
     band_mid = work / "band.mid"
-    pm = build_midi(
+    arrangement = build_arrangement(
         shanty,
         ArrangeOptions(vocals_present=vocal_wav is not None and backend.sings_calls, seed=opts.seed),
-        is_major_hint=analysis.is_major,
+        is_major_hint=shanty.is_major,
     )
-    pm.write(str(band_mid))
+    arrangement.midi.write(str(band_mid))
     band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
+    perc_wav = render_hits(arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed)
 
     # 9. Mix
-    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db)
+    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav)
     log(f"Wrote {final}")
     if opts.mp3:
         mp3 = to_mp3(final, final.with_suffix(".mp3"))
@@ -210,6 +229,17 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
     cache.write_text(json.dumps(lines_to_json(lines), indent=1))
     key_file.write_text(key)
     return lines
+
+
+def _fetch_kokoro() -> None:
+    """First run: download the default crew voice; fall back to instrumental if that fails."""
+    from .voices import install_kokoro
+
+    log("Downloading the singing voice (Kokoro-82M, Apache-2.0, about 350 MB; one time only)")
+    try:
+        install_kokoro()
+    except (Exception, SystemExit) as exc:  # offline, missing extras, damaged download
+        log(f"Couldn't install the singing voice: {exc}")
 
 
 def _stage_changed(key_file: Path, key: str) -> bool:

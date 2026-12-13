@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="auto = Dorian for major songs, Aeolian (natural minor) for minor songs",
     )
-    g.add_argument("--tempo", type=float, help="output tempo in beats per minute (default: from the song, kept between 84 and 124)")
+    g.add_argument("--tempo", type=float, help="output tempo in beats per minute (default: from the song, kept between 84 and 112 for 6/8, 120 for 4/4)")
     g.add_argument("--seed", type=int, default=7, help="random seed for the humanized playing")
 
     g = p.add_argument_group("analysis")
@@ -45,19 +45,29 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("vocals and render")
     g.add_argument(
         "--vocals",
-        default="none",
-        help="vocal backend: none (instrumental), diffsinger (a local DiffSinger voice sings the lyrics), "
-        "retime (original singer on the shanty groove), command (external program), or module.path:ClassName",
+        default="auto",
+        help="who sings: auto (the built-in Kokoro crew; its voice model, about 350 MB, is downloaded on "
+        "first use; instrumental if that fails), "
+        "kokoro (a shantyman and a crew of male voices sing the lyrics), none (instrumental), "
+        "diffsinger (a DiffSinger voicebank), retime (the original singer moved onto the shanty groove), "
+        "command (external program), or module.path:ClassName",
     )
+    g.add_argument(
+        "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
+    )
+    g.add_argument("--lead-voice", help="kokoro: speaker for the shantyman (default am_onyx; a+b blends two)")
+    g.add_argument("--grit", type=float, help="kokoro: how rough the shantyman sounds, 0 (clean) to 1 (default 0.4)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
     g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
     g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")
-    g.add_argument("--crew-size", type=int, default=4, help="DiffSinger: voices singing the crew lines")
-    g.add_argument("--voice-center", type=float, default=55, help="DiffSinger: MIDI note the tune is moved near (by octaves)")
+    g.add_argument("--crew-size", type=int, help="voices singing the crew lines (default: 6 for kokoro, 4 for diffsinger)")
+    g.add_argument(
+        "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 52 for kokoro, 55 for diffsinger)"
+    )
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
-    g.add_argument("--soundfont", help="General MIDI .sf2 soundfont (default: system FluidR3_GM)")
+    g.add_argument("--soundfont", help="General MIDI .sf2 soundfont (default: MuseScore General if installed, else FluidR3_GM)")
     g.add_argument("--no-mp3", action="store_true", help="only write the WAV")
     p.add_argument("--version", action="version", version=f"shantifier {__version__}")
     return p
@@ -84,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         language=args.language,
         transform=TransformOptions(style=args.style, mode=args.mode, bpm=args.tempo),
         vocals=args.vocals,
+        fetch_voice=not args.no_voice_download,
         vocal_cmd=args.vocal_cmd,
         vocal_options={
             "voicebank": args.voicebank,
@@ -91,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
             "voice_depth": args.voice_depth,
             "crew_size": args.crew_size,
             "voice_center": args.voice_center,
+            "lead_voice": args.lead_voice,
+            "grit": args.grit,
             "steps": args.ds_steps,
             "seed": args.seed,
         },

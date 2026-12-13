@@ -1,14 +1,20 @@
-"""Install singing voices for ``--vocals diffsinger``.
+"""Install singing voices.
 
+    shantify-voice install kokoro            # the default crew voice (Kokoro-82M, Apache-2.0)
     shantify-voice list
-    shantify-voice install chiaki            # the recommended voicebank
+    shantify-voice install chiaki            # a DiffSinger voicebank for --vocals diffsinger
     shantify-voice install /path/to/bank.zip # any OpenUtau DiffSinger voicebank you have
-    shantify-voice path                      # where the installed voice lives
+    shantify-voice path                      # where the installed voices live
 
-Voicebanks are downloaded from their makers' official pages and kept in
-``~/.cache/shantifier`` (or ``$SHANTIFIER_HOME``); they are never part of
-this repository. Each voicebank has its own terms, which you need to read and
-accept before installing.
+Voices are downloaded and kept in ``~/.cache/shantifier`` (or
+``$SHANTIFIER_HOME``); they are never part of this repository.
+
+Kokoro-82M (by hexgrad) is released under the Apache-2.0 license; the ONNX
+export comes from the kokoro-onnx project's GitHub release and is checked
+against pinned SHA-256 sums. Shantifier then adds three inputs to the model
+graph (phoneme durations, pitch and loudness) so it can sing; that patched
+copy stays next to the download. DiffSinger voicebanks have their own terms,
+which you need to read and accept before installing.
 """
 
 from __future__ import annotations
@@ -50,6 +56,44 @@ CATALOG = {
         },
     }
 }
+
+
+KOKORO = {
+    "title": "Kokoro-82M by hexgrad (Apache-2.0), ONNX export from the kokoro-onnx project",
+    "base": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/",
+    "files": {
+        "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+        "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+    },
+}
+
+
+def install_kokoro(dest: Path | None = None) -> Path:
+    """Download Kokoro-82M (about 350 MB), check it, and make the singing copy of the model."""
+    from .vocals.kokoro import kokoro_dir, patch_model
+
+    dest = dest or kokoro_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    print(f"{KOKORO['title']}\nLicense: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)", file=sys.stderr)
+    for name, want in KOKORO["files"].items():
+        f = dest / name
+        if not (f.exists() and _sha256(f) == want):
+            _download(KOKORO["base"] + name, f)
+            if _sha256(f) != want:
+                f.unlink()
+                raise RuntimeError(f"Checksum mismatch for {name}; the download may be damaged. Try again.")
+        print(f"  checksum ok: {name}", file=sys.stderr)
+    try:
+        patch_model(dest / "kokoro-v1.0.onnx", dest / "kokoro-sing.onnx")
+    except ImportError as exc:
+        raise SystemExit(f"{exc}. Install the voice extras first: pip install 'shantifier[voice]'") from exc
+    (dest / "NOTICE.txt").write_text(
+        "Kokoro-82M by hexgrad, Apache-2.0: https://github.com/hexgrad/kokoro\n"
+        "ONNX export: https://github.com/thewh1teagle/kokoro-onnx (MIT)\n"
+        "kokoro-sing.onnx is the same model with duration, pitch and energy exposed as inputs by Shantifier.\n"
+    )
+    print(f"\nInstalled Kokoro in {dest}. shantify now sings with it by default.", file=sys.stderr)
+    return dest
 
 
 def _download(url: str, dest: Path) -> Path:
@@ -171,27 +215,35 @@ def install_local(src: Path, home: Path, name: str | None) -> Path:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="shantify-voice", description="Install singing voices for --vocals diffsinger.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list", help="voicebanks Shantifier knows how to install")
-    inst = sub.add_parser("install", help="install a voicebank by name, or from a .zip or folder you have")
-    inst.add_argument("what", help="catalog name (e.g. chiaki), or a path to a voicebank .zip or folder")
+    sub.add_parser("list", help="voices Shantifier knows how to install")
+    inst = sub.add_parser("install", help="install kokoro (the default), a voicebank by name, or one from a .zip or folder")
+    inst.add_argument("what", help="kokoro, a catalog name (e.g. chiaki), or a path to a voicebank .zip or folder")
     inst.add_argument("--name", help="folder name for a voicebank installed from a path")
     inst.add_argument("--accept-terms", action="store_true", help="you have read and accept the voicebank's terms")
-    sub.add_parser("path", help="print the folder of the voicebank --vocals diffsinger will use")
+    sub.add_parser("path", help="print where the installed voices are")
     args = p.parse_args(argv)
     home = shantifier_home()
     home.mkdir(parents=True, exist_ok=True)
     if args.cmd == "list":
+        print(f"{'kokoro':10s} {KOKORO['title']}\n{'':10s} the default crew voice (--vocals kokoro)")
         for key, e in CATALOG.items():
             print(f"{key:10s} {e['title']}\n{'':10s} terms: {e['terms_url']}")
         return 0
     if args.cmd == "path":
+        from .vocals.kokoro import kokoro_dir, kokoro_installed
+
         bank = default_voicebank()
-        if not bank:
-            print("No voicebank installed. Run: shantify-voice install chiaki", file=sys.stderr)
+        if kokoro_installed():
+            print(f"kokoro: {kokoro_dir()}")
+        if bank:
+            print(f"diffsinger: {bank}")
+        if not bank and not kokoro_installed():
+            print("No voice installed. Run: shantify-voice install kokoro", file=sys.stderr)
             return 1
-        print(bank)
         return 0
-    if args.what in CATALOG:
+    if args.what == "kokoro":
+        install_kokoro()
+    elif args.what in CATALOG:
         install_catalog(args.what, args.accept_terms, home)
     elif Path(args.what).expanduser().exists():
         install_local(Path(args.what), home, args.name)

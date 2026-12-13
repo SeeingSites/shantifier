@@ -28,6 +28,7 @@ from .base import VocalBackend, VocalContext
 from .command import CommandBackend
 from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
+from .kokoro import KokoroCrewBackend, kokoro_installed
 from .retime import RetimeBackend
 
 BACKENDS: dict[str, type[VocalBackend]] = {
@@ -36,10 +37,19 @@ BACKENDS: dict[str, type[VocalBackend]] = {
     "retime": RetimeBackend,
     "command": CommandBackend,
     "diffsinger": DiffSingerBackend,
+    "kokoro": KokoroCrewBackend,
+    "crew": KokoroCrewBackend,
 }
 
 
+def default_backend_name() -> str:
+    """``auto``: the built-in Kokoro crew when its model is installed, else instrumental."""
+    return "kokoro" if kokoro_installed() else "none"
+
+
 def get_backend(name: str, **options) -> VocalBackend:
+    if name == "auto":
+        name = default_backend_name()
     if name in BACKENDS:
         return BACKENDS[name](**options)
     if ":" in name:
@@ -51,4 +61,4 @@ def get_backend(name: str, **options) -> VocalBackend:
     raise ValueError(f"Unknown vocal backend {name!r}. Built in: {', '.join(sorted(BACKENDS))}")
 
 
-__all__ = ["BACKENDS", "VocalBackend", "VocalContext", "get_backend"]
+__all__ = ["BACKENDS", "VocalBackend", "VocalContext", "default_backend_name", "get_backend"]

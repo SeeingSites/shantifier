@@ -14,6 +14,7 @@ pytest.importorskip("onnxruntime")
 
 from conftest import needs_fluidsynth  # noqa: E402
 from fake_voicebank import copy_prebuilt  # noqa: E402
+
 from shantifier.pipeline import PipelineOptions, run_pipeline  # noqa: E402
 from shantifier.types import Phrase, ScoreNote, Shanty  # noqa: E402
 from shantifier.vocals import ds_text  # noqa: E402

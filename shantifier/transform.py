@@ -16,12 +16,13 @@ What changes and what stays (this is what keeps it recognizable):
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 import numpy as np
 
 from .lyrics import line_roles
-from .types import Analysis, LyricLine, Phrase, ScoreNote, Shanty
+from .types import Analysis, LyricLine, Note, Phrase, ScoreNote, Shanty
 
 # Semitone moves from major to each target mode (relative to the tonic).
 MODE_MAPS_FROM_MAJOR = {
@@ -52,9 +53,14 @@ class TransformOptions:
     mode: str = "auto"  # auto | dorian | aeolian | mixolydian | keep
     bpm: float | None = None  # output tempo; None = derived from the song
     min_bpm: float = 84.0
-    max_bpm: float = 124.0
-    intro_beats: int = 4
+    max_bpm: float | None = None  # default: 112 for 6/8 (a walking jig), 120 for 4/4
+    intro_beats: int = 8  # four 6/8 bars or two 4/4 bars: stomps, then the band
     outro_bars: int = 2
+    syllable_melody: bool = True  # with timed lyrics, give every syllable its own note
+    # Re-lay the lines in shanty form with sung crew answers (see form.py).
+    # Off for backends that re-time the original singer, which need the
+    # original timeline.
+    shanty_form: bool = True
 
 
 def resolve_mode(mode: str, is_major: bool) -> str:
@@ -116,13 +122,48 @@ def swing(x: float) -> float:
     return k + g
 
 
-def choose_bpm(tempo: float, opts: TransformOptions) -> float:
+def choose_bpm(tempo: float, opts: TransformOptions, style: str = "6/8") -> float:
     if opts.bpm:
         return float(opts.bpm)
-    return float(min(max(tempo, opts.min_bpm), opts.max_bpm))
+    top = opts.max_bpm or (112.0 if style == "6/8" else 120.0)
+    return float(min(max(tempo, opts.min_bpm), top))
+
+
+def settle_key(analysis: Analysis) -> tuple[int, bool]:
+    """Pick between the detected key and its relative major/minor when the
+    key finder was unsure, by where the tune comes to rest.
+
+    A key profile can't tell C major from A minor well when the backing is
+    sparse; the melody can: phrases end on the home note.
+    """
+    tonic, major = analysis.tonic, analysis.is_major
+    notes = sorted(analysis.notes, key=lambda n: n.start)
+    if analysis.key_confidence >= 0.15 or len(notes) < 8:
+        return tonic, major
+    hist = np.zeros(12)
+    final = np.zeros(12)
+    for k, n in enumerate(notes):
+        hist[n.pitch % 12] += n.end - n.start
+        if k + 1 == len(notes) or notes[k + 1].start - n.end > 0.4:
+            final[n.pitch % 12] += 1.0
+    hist /= hist.sum() + 1e-9
+    final /= final.sum() + 1e-9
+
+    def score(t: int) -> float:
+        return hist[t] + 2.0 * final[t] + 0.5 * hist[(t + 7) % 12]
+
+    other = (tonic + 3) % 12 if not major else (tonic + 9) % 12
+    if score(other) > 1.15 * score(tonic):
+        return other, not major
+    return tonic, major
 
 
 def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOptions) -> Shanty:
+    tonic, is_major = settle_key(analysis)
+    if (tonic, is_major) != (analysis.tonic, analysis.is_major):
+        from dataclasses import replace as _replace
+
+        analysis = _replace(analysis, tonic=tonic, is_major=is_major)
     style = opts.style
     if style not in ("6/8", "4/4"):
         raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
@@ -144,10 +185,12 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     step = 1.0 / subdivision  # one eighth note in output beats
     fine = step / 2  # sixteenth
     # Regrouping 3/4 into 6/8 puts three original beats into two shanty beats.
-    bpm = choose_bpm(analysis.tempo * (2.0 / 3.0 if meter == 3 and style == "6/8" else 1.0), opts)
+    bpm = choose_bpm(analysis.tempo * (2.0 / 3.0 if meter == 3 and style == "6/8" else 1.0), opts, style)
     phase = analysis.downbeat_phase
 
     src = sorted(analysis.notes, key=lambda n: n.start)
+    if opts.syllable_melody:
+        src = syllable_notes(src, lines)
     if not src:
         raise RuntimeError(
             "No melody found in the vocal stem. Is there singing in this clip? "
@@ -198,7 +241,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
 
     phrases = split_phrases(placed, lines, step)
     assign_words(placed, lines, phrases)
-    assign_roles(phrases, placed, lines)
+    assign_roles(phrases, placed, lines, answer_verses=not opts.shanty_form)
     for nt in placed:
         on_beat = abs(nt.beat - round(nt.beat)) < 1e-6
         on_bar = on_beat and int(round(nt.beat)) % beats_per_bar == 0
@@ -210,20 +253,94 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     chords = harmonize(placed, analysis, mode, pmap, beats_per_bar, total, shift, phase, unwarp)
 
     time_map = build_time_map(grid, warp, shift, phase, bpm, analysis.duration, 0.5 if warp is swing else 1.0)
-    return Shanty(
+    shanty = Shanty(
         style=style,
         mode=mode,
         tonic=analysis.tonic,
         bpm=bpm,
         beats_per_bar=beats_per_bar,
         subdivision=subdivision,
-        lead_in_beats=float(shift),
+        lead_in_beats=float(min(nt.beat for nt in placed)) if placed else float(opts.intro_beats),
         melody=placed,
         phrases=phrases,
         chords=chords,
         total_beats=float(total),
         time_map=time_map,
+        is_major=analysis.is_major,
     )
+    if opts.shanty_form:
+        from .form import shape
+
+        shanty = shape(shanty, analysis.is_major, tags=any(n.word for n in placed))
+    return shanty
+
+
+def count_syllables(word: str) -> int:
+    """Syllables in an English word: CMU dictionary when available, else vowel groups."""
+    w = "".join(ch for ch in word.lower() if ch.isalpha() or ch == "'").strip("'")
+    if not w:
+        return 0
+    try:
+        from .vocals.ds_text import cmu_lookup
+
+        phones = cmu_lookup(w)
+        if phones:
+            return max(1, sum(1 for p in phones if p[-1:].isdigit() or p in _ARPA_VOWELS))
+    except Exception:  # cmudict is optional
+        pass
+    groups = len(re.findall(r"[aeiouy]+", w))
+    if w.endswith("e") and not w.endswith(("le", "ee", "ye")) and groups > 1:
+        groups -= 1
+    return max(1, groups)
+
+
+_ARPA_VOWELS = {"aa", "ae", "ah", "ao", "aw", "ax", "ay", "eh", "er", "ey", "ih", "iy", "ow", "oy", "uh", "uw"}
+
+
+def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
+    """With word-timed lyrics, rebuild the tune as one note per sung syllable.
+
+    Pitch tracking finds the long notes of a melody but often merges or drops
+    the quick syllables between them, so a fast line ends up crammed onto a
+    couple of notes. The lyric timings say where every word is; each word is
+    split into its syllables and every syllable takes the pitch the singer
+    held most during it (or the nearest pitch around it). Notes that fall
+    between words (ad-libs, "ooh"s) are dropped so every note is a syllable.
+    A long syllable that the singer bent over two clear pitches keeps both.
+    """
+    words = [w for ln in lines if not ln.estimated for w in ln.words if w.end > w.start]
+    if len(words) < 4 or not notes:
+        return notes
+    words.sort(key=lambda w: w.start)
+    out: list[Note] = []
+    for k, w in enumerate(words):
+        end = w.end
+        if k + 1 < len(words):
+            end = min(end, words[k + 1].start) if words[k + 1].start > w.start else end
+        n_syl = count_syllables(w.text)
+        if n_syl == 0:
+            continue
+        span = max(end - w.start, 0.06)
+        for j in range(n_syl):
+            a = w.start + span * j / n_syl
+            b = w.start + span * (j + 1) / n_syl
+            over = [(min(b, n.end) - max(a, n.start), n) for n in notes if min(b, n.end) > max(a, n.start)]
+            over.sort(key=lambda x: -x[0])
+            if over:
+                pitch = over[0][1].pitch
+            else:
+                near = min(notes, key=lambda n: min(abs(n.start - b), abs(n.end - a)))
+                gap = min(abs(near.start - b), abs(near.end - a))
+                pitch = out[-1].pitch if out and (gap > 1.0 or abs(out[-1].end - a) < 0.3) else near.pitch
+            out.append(Note(a, b, pitch, 90))
+            # A syllable held over two clear pitches (a slur) keeps the second one.
+            if j == n_syl - 1 and len(over) >= 2 and b - a > 0.45:
+                second = sorted(over[:2], key=lambda x: x[1].start)[1]
+                ov, n2 = second
+                if n2.pitch != pitch and ov > 0.18 and n2.start > a + 0.12:
+                    out[-1].end = n2.start
+                    out.append(Note(n2.start, b, n2.pitch, 90))
+    return out
 
 
 def assign_words(notes: list[ScoreNote], lines: list[LyricLine], phrases: list[Phrase]) -> None:
@@ -359,10 +476,12 @@ def _dist(t: float, a: float, b: float) -> float:
     return 0.0 if a <= t <= b else min(abs(t - a), abs(t - b))
 
 
-def assign_roles(phrases: list[Phrase], notes: list[ScoreNote], lines: list[LyricLine]) -> None:
+def assign_roles(
+    phrases: list[Phrase], notes: list[ScoreNote], lines: list[LyricLine], answer_verses: bool = True
+) -> None:
     if all(p.text for p in phrases) and len(phrases) >= 2:
         fake = [LyricLine(text=p.text, start=0, end=0) for p in phrases]
-        for p, r in zip(phrases, line_roles(fake)):
+        for p, r in zip(phrases, line_roles(fake, answer_verses=answer_verses)):
             p.role = r
         return
     # No lyrics: verses usually share their melody, so melodic repetition

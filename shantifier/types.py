@@ -110,6 +110,7 @@ class Shanty:
     total_beats: float
     # Map of original seconds -> output seconds, for re-timing audio.
     time_map: list[tuple[float, float]] = field(default_factory=list)
+    is_major: bool = True  # the song's key (after settling major vs relative minor)
 
     def beat_to_seconds(self, beat: float) -> float:
         return beat * 60.0 / self.bpm

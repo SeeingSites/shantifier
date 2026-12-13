@@ -8,7 +8,7 @@ FROM python:3.12-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ffmpeg fluidsynth fluid-soundfont-gm rubberband-cli \
+      ffmpeg fluidsynth musescore-general-soundfont-lossless fluid-soundfont-gm rubberband-cli \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -19,7 +19,7 @@ COPY shantifier ./shantifier
 COPY tools ./tools
 RUN pip install --no-cache-dir --no-deps .
 
-ENV SHANTIFIER_SOUNDFONT=/usr/share/sounds/sf2/FluidR3_GM.sf2 SHANTIFIER_HOME=/cache \
+ENV SHANTIFIER_SOUNDFONT=/usr/share/sounds/sf2/MuseScore_General_Full.sf2 SHANTIFIER_HOME=/cache \
     XDG_CACHE_HOME=/cache TORCH_HOME=/cache/torch HF_HOME=/cache/huggingface NUMBA_CACHE_DIR=/cache/numba
 WORKDIR /work
 ENTRYPOINT ["shantify"]

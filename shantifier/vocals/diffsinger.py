@@ -257,6 +257,7 @@ class SyllableSpan:
     syl: Syllable
     start: float  # vowel onset (the note's start)
     end: float
+    word_start: bool = False  # first syllable of a word
 
 
 @dataclass
@@ -266,18 +267,20 @@ class Segment:
     role: str
     notes: list[SungNote] = field(default_factory=list)
     spans: list[SyllableSpan] = field(default_factory=list)
+    text: str = ""
 
 
 def plan_segments(shanty, bank: Voicebank, transpose: int) -> list[Segment]:
     spb = 60.0 / shanty.bpm
     roles = {p.index: p.role for p in shanty.phrases}
+    texts = {p.index: p.text for p in shanty.phrases}
     has_lyrics = any(n.word for n in shanty.melody)
     segs: dict[int, Segment] = {}
     melody = sorted(shanty.melody, key=lambda n: n.beat)
     i = 0
     while i < len(melody):
         n = melody[i]
-        seg = segs.setdefault(n.phrase, Segment(role=roles.get(n.phrase, "call")))
+        seg = segs.setdefault(n.phrase, Segment(role=roles.get(n.phrase, "call"), text=texts.get(n.phrase, "")))
         # The run of notes that belong to this word: this note plus the held ("") notes after it.
         run = [n]
         j = i + 1
@@ -304,15 +307,15 @@ def plan_segments(shanty, bank: Voicebank, transpose: int) -> list[Segment]:
         if len(sylls) <= len(run):
             for k, s in enumerate(sylls):
                 end = times[-1][1] if k == len(sylls) - 1 else times[k][1]
-                seg.spans.append(SyllableSpan(s, times[k][0], end))
+                seg.spans.append(SyllableSpan(s, times[k][0], end, word_start=k == 0))
         else:
             for k in range(len(run) - 1):
-                seg.spans.append(SyllableSpan(sylls[k], *times[k]))
+                seg.spans.append(SyllableSpan(sylls[k], *times[k], word_start=k == 0))
             rest = sylls[len(run) - 1 :]
             a, b = times[-1]
             step = (b - a) / len(rest)
             for k, s in enumerate(rest):
-                seg.spans.append(SyllableSpan(s, a + k * step, a + (k + 1) * step))
+                seg.spans.append(SyllableSpan(s, a + k * step, a + (k + 1) * step, word_start=k == 0 and len(run) == 1))
         i = j
     return [segs[k] for k in sorted(segs) if segs[k].spans]
 
@@ -386,14 +389,17 @@ def pitch_curve(seg: Segment, t0: float, n_frames: int, frame_s: float, detune_c
         kernel /= kernel.sum()
         padded = np.pad(midi, (win, win), mode="edge")
         midi = np.convolve(padded, kernel, mode="same")[win:-win]
-    rate = 5.3 + (rng.uniform(-0.3, 0.3) if rng is not None else 0.0)
+    rate = 5.3 + (rng.uniform(-0.6, 0.6) if rng is not None else 0.0)
     for n in notes:
         if n.end - n.start < 0.45:
             continue
-        m = (times >= n.start + 0.22) & (times < n.end)
-        tt = times[m] - (n.start + 0.22)
+        # Each singer starts the vibrato at their own moment and phase.
+        delay = 0.22 + (rng.uniform(-0.06, 0.1) if rng is not None else 0.0)
+        phase = rng.uniform(0, 2 * np.pi) if rng is not None else 0.0
+        m = (times >= n.start + delay) & (times < n.end)
+        tt = times[m] - (n.start + delay)
         ramp = np.clip(tt / 0.3, 0, 1)
-        midi[m] += vibrato * ramp * np.sin(2 * np.pi * rate * tt)
+        midi[m] += vibrato * ramp * np.sin(2 * np.pi * rate * tt + phase)
     return midi + detune_cents / 100.0
 
 
@@ -597,8 +603,9 @@ class DiffSingerBackend(VocalBackend):
                     out[a:b] += wav[: b - a] * v.gain * norm
             log(f"  phrase {k + 1}/{len(segs)} ({seg.role}, {len(voices)} voice{'s' if len(voices) > 1 else ''})")
         if sr != ctx.sample_rate:
-            from scipy.signal import resample_poly
             from math import gcd
+
+            from scipy.signal import resample_poly
 
             g = gcd(sr, ctx.sample_rate)
             out = resample_poly(out, ctx.sample_rate // g, sr // g).astype(np.float32)

@@ -11,6 +11,9 @@ import numpy as np
 from .util import fit_length, log, read_audio, run, write_audio
 
 SOUNDFONT_CANDIDATES = [
+    "/usr/share/sounds/sf2/MuseScore_General_Full.sf2",
+    "/usr/share/sounds/sf3/MuseScore_General.sf3",
+    "/usr/share/sounds/sf2/MuseScore_General.sf2",
     "/usr/share/sounds/sf2/FluidR3_GM.sf2",
     "/usr/share/soundfonts/FluidR3_GM.sf2",
     "/usr/share/sounds/sf2/default-GM.sf2",
@@ -48,7 +51,7 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
             "-o",
             "synth.reverb.room-size=0.55",
             "-o",
-            "synth.reverb.level=0.5",
+            "synth.reverb.level=0.35",
             "-o",
             "synth.chorus.active=1",
             "-F",
@@ -60,27 +63,135 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
     return out_wav
 
 
-def mix(band_wav: Path, vocal_wav: Path | None, out_wav: Path, vocal_gain_db: float = 0.0) -> Path:
+# Mix balance (see mix()): the voices against the band's level, how far the
+# whole band dips while someone sings, how much of the band's (and the
+# percussion's) voice range, 0.9-3.5 kHz, steps aside for the words, and the
+# stomps and bodhran against the band. Measured on the test songs: clearing
+# only the voice range keeps the words as clear as dipping the whole band,
+# and keeps the bass, bodhran and stomps (the 6/8 lilt) at full level.
+VOCAL_LEVEL = 1.6
+DUCK = 0.0
+CARVE = 0.9
+PERC_LEVEL = 1.0
+
+
+def mix(
+    band_wav: Path,
+    vocal_wav: Path | None,
+    out_wav: Path,
+    vocal_gain_db: float = 0.0,
+    perc_wav: Path | None = None,
+) -> Path:
+    """Mix band, crew percussion and vocals into one stereo file.
+
+    The vocals sit a little in front of the band (the singing is the point),
+    the stomps and claps just under it, everything goes into one shared room
+    (a short synthetic hall, so the parts sound like they were played
+    together), then a gentle bus compressor and a peak limit.
+    """
     band, sr = read_audio(band_wav)
-    if band.shape[1] == 1:
-        band = np.repeat(band, 2, axis=1)
-    out = band.copy()
+    band = _stereo(band)
+    stems = [band]
+    perc = voc = None
+    if perc_wav is not None and Path(perc_wav).exists():
+        perc = _stereo(read_audio(perc_wav, sr=sr)[0])
+        stems.append(perc)
     if vocal_wav is not None and Path(vocal_wav).exists():
-        voc, _ = read_audio(vocal_wav, sr=sr)
-        if voc.shape[1] == 1:
-            voc = np.repeat(voc, 2, axis=1)
-        n = max(len(out), len(voc))
-        out = fit_length(out, n)
+        voc = _stereo(read_audio(vocal_wav, sr=sr)[0])
+        stems.append(voc)
+    n = max(len(x) for x in stems) + int(1.5 * sr)
+    band = fit_length(band, n)
+    rb = _rms(band) + 1e-9
+    dry = band * 0.9
+    wet_send = band * 0.08
+    if perc is not None:
+        perc = fit_length(perc, n)
+        perc = perc * (PERC_LEVEL * rb / (_rms(perc) + 1e-9))
+        wet_send = wet_send + perc * 0.3
+    if voc is not None:
         voc = fit_length(voc, n)
-        # Match the vocal to the band's level, then apply the user's offset.
-        rb = _rms(out) + 1e-9
-        rv = _rms(voc) + 1e-9
-        g = (rb / rv) * 0.9 * (10 ** (vocal_gain_db / 20))
-        out = out * 0.8 + voc * g
+        # A touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung).
+        voc = np.tanh(voc * (1.3 / (np.abs(voc).max() + 1e-9))) / np.tanh(1.3)
+        g = (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        voc = voc * g
+        # While someone sings, the band steps out of the voice's way.
+        env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
+        env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
+        # Mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
+        from scipy import signal
+
+        sos = signal.butter(2, [900, 3500], btype="band", fs=sr, output="sos")
+        presence = signal.sosfiltfilt(sos, band * 0.9, axis=0)
+        dry = (dry - CARVE * env[:, None] * presence) * (1.0 - DUCK * env)[:, None] + voc
+        if perc is not None:  # the claps and bodhran tips step out of the words' way too
+            perc = perc - CARVE * env[:, None] * signal.sosfiltfilt(sos, perc, axis=0)
+        wet_send = wet_send + voc * 0.22
+    if perc is not None:
+        dry = dry + perc  # the stomps and bodhran keep their level under the voices
+    out = dry + room_reverb(wet_send, sr)
+    out = _compress(out, sr)
     peak = np.abs(out).max()
     if peak > 0:
         out = out * (0.89 / peak)  # -1 dBFS
+    out = _trim_tail(out, sr)
     return write_audio(out_wav, out, sr)
+
+
+def _trim_tail(x: np.ndarray, sr: int, floor_db: float = -60.0, keep: float = 0.4) -> np.ndarray:
+    """Cut trailing silence, keeping a short fade after the last sound."""
+    level = np.max(np.abs(x), axis=1)
+    loud = np.nonzero(level > 10 ** (floor_db / 20))[0]
+    if not len(loud):
+        return x
+    end = min(len(x), loud[-1] + int(keep * sr))
+    y = x[:end].copy()
+    fade = min(len(y), int(keep * sr))
+    y[-fade:] *= np.linspace(1.0, 0.0, fade)[:, None]
+    return y
+
+
+def _stereo(x: np.ndarray) -> np.ndarray:
+    return np.repeat(x, 2, axis=1) if x.shape[1] == 1 else x[:, :2]
+
+
+def room_reverb(x: np.ndarray, sr: int, seconds: float = 1.3, seed: int = 3) -> np.ndarray:
+    """Convolve with a synthetic stereo room (decaying filtered noise, ~RT60 `seconds`)."""
+    from scipy import signal
+
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sr)
+    t = np.arange(n) / sr
+    decay = np.exp(-6.9 * t / seconds)  # -60 dB at `seconds`
+    pre = int(0.018 * sr)
+    sos = signal.butter(2, [180, 6500], btype="band", fs=sr, output="sos")
+    ir = np.zeros((n + pre, 2))
+    for ch in range(2):
+        ir[pre:, ch] = signal.sosfilt(sos, rng.standard_normal(n)) * decay
+    ir /= np.sqrt((ir**2).sum(axis=0, keepdims=True)) + 1e-9
+    out = np.stack([signal.fftconvolve(x[:, ch], ir[:, ch])[: len(x)] for ch in range(2)], axis=1)
+    return out.astype(np.float32)
+
+
+def _compress(x: np.ndarray, sr: int, ratio: float = 2.5, attack: float = 0.01, release: float = 0.15) -> np.ndarray:
+    """A gentle RMS bus compressor, threshold 8 dB under the loud parts."""
+    level = np.sqrt(np.mean(x**2, axis=1) + 1e-12)
+    win = max(1, int(0.02 * sr))
+    level = np.sqrt(np.convolve(level**2, np.ones(win) / win, mode="same") + 1e-12)
+    db = 20 * np.log10(level)
+    thresh = np.percentile(db[db > db.max() - 60], 90) - 8
+    over = np.maximum(0.0, db - thresh)
+    target = -over * (1 - 1 / ratio)
+    # Smooth the gain: fast down, slow up.
+    a_att = np.exp(-1 / (attack * sr))
+    a_rel = np.exp(-1 / (release * sr))
+    gain = np.empty_like(target)
+    g = 0.0
+    for i in range(0, len(target), 64):
+        tgt = target[i]
+        coef = a_att**64 if tgt < g else a_rel**64
+        g = tgt + (g - tgt) * coef
+        gain[i : i + 64] = g
+    return x * (10 ** (gain / 20))[:, None]
 
 
 def _rms(x: np.ndarray) -> float:
