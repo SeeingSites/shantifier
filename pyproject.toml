@@ -25,6 +25,9 @@ ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1"]
 # pyworld (WORLD vocoder) puts the sung vowels on their notes; its import
 # still needs pkg_resources, which setuptools 81 dropped.
 voice = ["onnxruntime>=1.20", "onnx>=1.16", "kokoro-onnx>=0.4", "pyyaml>=6", "cmudict>=1.0", "pyworld>=0.3.4", "setuptools<81"]
+# SoulX-Singer (--vocals soulx): a singing model on PyTorch. Its code is
+# written for transformers 4.41 (later versions changed the Llama layers).
+soulx = ["shantifier[voice]", "torch>=2.4", "torchaudio>=2.4", "transformers==4.41.2", "accelerate>=0.30", "omegaconf>=2.3", "g2p_en>=2.1", "librosa>=0.10", "tqdm"]
 all = ["shantifier[download,ml,voice]"]
 dev = ["pytest>=8", "shantifier[voice]"]
 

@@ -250,12 +250,13 @@ class SoulXCrewBackend(VocalBackend):
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         crew_n = int(opts.get("crew_size") or 3)
-        crew_voices = [CREW[k] for k in rng.permutation(len(CREW))[:crew_n]]
+        crew_voices = [CREW[k] for k in rng.permutation(len(CREW))[: max(1, min(crew_n, len(CREW)))]]
         # The prompts sit near the tune's own register, so the voices don't strain.
         tune = float(np.median([n.pitch for n in shanty.melody])) + transpose if shanty.melody else 55.0
         p_shift = int(round(tune - 60))
-        log(f"SoulX-Singer: shantyman from {LEAD}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
-        lead_prompt = model.prompt(*make_prompt(LEAD, grit, p_shift, kokoro))
+        lead = opts.get("lead_voice") or LEAD
+        log(f"SoulX-Singer: shantyman from {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
+        lead_prompt = model.prompt(*make_prompt(lead, grit, p_shift, kokoro))
         crew_prompts = [model.prompt(*make_prompt(v, 0.25, p_shift, kokoro)) for v in crew_voices]
 
         spb = 60.0 / shanty.bpm

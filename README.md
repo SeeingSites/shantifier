@@ -247,6 +247,7 @@ account.
 | --- | --- |
 | `auto` (default) | `kokoro`, or `none` if the voice can't be installed. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
+| `soulx` | The same shantyman and crew, sung by [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer), a real singing model: held notes, slides and sung vowels instead of a speaking voice made to sing. Slower (several seconds of work per second sung on a CPU) and a 2.8 GB download; see [SoulX-Singer](#soulx-singer). |
 | `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |
 | `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
@@ -298,6 +299,35 @@ What it can't do yet: it's a spoken voice made to sing, so the tone is
 still a speaking voice's, held notes are steadier than a trained singer's and
 there's no real belting. A true singing model with a male English voice
 under an open license would be better; the backend is pluggable for that.
+
+### SoulX-Singer
+
+[SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer) by Soul AI Lab
+(Apache-2.0) is a zero-shot singing synthesizer: give it a few seconds of a
+voice singing and a score (words on notes), and it sings the score in that
+voice. Install it once (about 2.8 GB, checked against its published
+checksum; the code is fetched at a pinned commit), with its Python
+dependencies:
+
+```bash
+pip install 'shantifier[soulx]'
+shantify-voice install soulx
+shantify song.mp3 --vocals soulx
+```
+
+The voices it copies are made here, not taken from anyone: Kokoro sings a
+traditional shanty line ("Way, hey, and up she rises, early in the
+morning") in a few of its male voices, the shantyman's roughened, and
+SoulX-Singer sings the whole song in each of those voices. The score goes in
+as the song's words in ARPAbet (CMU dictionary), one note at a time, with
+held notes as continuations of their word. The shantyman sings the verse
+lines; three crew voices, one a third below, each doubled a little apart in
+time and across the stereo field, sing the answers. In tests on the sample
+songs every word of the shantyman's lines was understood by a speech
+recogniser and nearly every note was within a quarter-tone of the tune.
+`--soulx-steps` sets its flow steps (default 16; the model was tuned at 32,
+which is slower), and `--lead-voice`, `--grit`, `--crew-size` (SoulX voices
+in the crew, default 3) and `--voice-center` work as for Kokoro.
 
 ### Singing voice (DiffSinger)
 
@@ -393,6 +423,9 @@ melody still comes through note for note.
 - Singing voice: [Kokoro-82M](https://github.com/hexgrad/kokoro) by hexgrad,
   Apache-2.0; ONNX export by [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx).
   Downloaded at first use, never stored in this repository.
+- Singing model (`--vocals soulx`): [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer)
+  by Soul AI Lab, Apache-2.0. Downloaded by `shantify-voice install soulx`,
+  never stored in this repository.
 - Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
 - The stamping and clapping are synthesised by Shantifier; no samples.
 
@@ -426,7 +459,7 @@ shantifier/
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)
-  vocals/              pluggable singing backends (kokoro.py, diffsinger.py, retime.py, command.py)
+  vocals/              pluggable singing backends (kokoro.py, soulx.py, diffsinger.py, retime.py, command.py)
   voices.py            shantify-voice: installs Kokoro and DiffSinger voicebanks
 tools/make_test_song.py
 tests/

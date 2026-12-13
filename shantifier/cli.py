@@ -62,14 +62,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="who sings: auto (the built-in Kokoro crew; its voice model, about 350 MB, is downloaded on "
         "first use; instrumental if that fails), "
         "kokoro (a shantyman and a crew of male voices sing the lyrics), none (instrumental), "
+        "soulx (the same crew sung by the SoulX-Singer singing model; shantify-voice install soulx), "
         "diffsinger (a DiffSinger voicebank), retime (the original singer moved onto the shanty groove), "
         "command (external program), or module.path:ClassName",
     )
     g.add_argument(
         "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
     )
-    g.add_argument("--lead-voice", help="kokoro: speaker for the shantyman (default am_onyx; a+b blends two)")
-    g.add_argument("--grit", type=float, help="kokoro: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
+    g.add_argument("--lead-voice", help="kokoro and soulx: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
+    g.add_argument("--grit", type=float, help="kokoro and soulx: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
     g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
     g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 54 for kokoro, 55 for diffsinger)"
     )
+    g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps (default 16; 32 is slower, a little smoother)")
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
@@ -118,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             "lead_voice": args.lead_voice,
             "grit": args.grit,
             "steps": args.ds_steps,
+            "soulx_steps": args.soulx_steps,
             "seed": args.seed,
         },
         vocal_gain_db=args.vocal_gain,
