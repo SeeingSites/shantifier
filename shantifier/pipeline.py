@@ -201,7 +201,14 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     )
 
     # 9. Mix
-    final = mix(band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav)
+    lead_wav = work / "vocals_lead.wav"
+    # Only the lead stem written with these vocals (a newer vocal render
+    # by another backend leaves no lead stem of its own).
+    if vocal_wav is None or not lead_wav.exists() or lead_wav.stat().st_mtime < Path(vocal_wav).stat().st_mtime - 60:
+        lead_wav = None
+    final = mix(
+        band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav, lead_wav=lead_wav
+    )
     log(f"Wrote {final}")
     if opts.mp3:
         mp3 = to_mp3(final, final.with_suffix(".mp3"))

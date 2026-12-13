@@ -496,6 +496,7 @@ class KokoroCrewBackend(VocalBackend):
 
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)
+        lead_out = np.zeros((total, 2), dtype=np.float32)
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.4
         lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
@@ -527,13 +528,21 @@ class KokoroCrewBackend(VocalBackend):
                 g = p.gain * norm * np.sqrt(2)
                 out[a:b, 0] += wav[: b - a] * g * left
                 out[a:b, 1] += wav[: b - a] * g * right
+                if len(people) == 1:  # the shantyman alone: also on his own stem, for the mix
+                    lead_out[a:b, 0] += wav[: b - a] * g * left
+                    lead_out[a:b, 1] += wav[: b - a] * g * right
             log(f"  phrase {k + 1}/{len(segs)} ({seg.role}, {len(people)} voice{'s' if len(people) > 1 else ''})")
         out = _to_rate(out, SR, ctx.sample_rate)
+        lead_out = _to_rate(lead_out, SR, ctx.sample_rate)
         peak = float(np.max(np.abs(out))) if out.size else 0.0
         if peak > 0.98:
             out *= 0.98 / peak
+            lead_out *= 0.98 / peak
         path = ctx.work_dir / "vocals_shanty.wav"
         write_audio(path, out, ctx.sample_rate)
+        # The shantyman's lines alone (already in vocals_shanty.wav): the mix
+        # lifts them over the band without lifting the crew.
+        write_audio(ctx.work_dir / "vocals_lead.wav", lead_out, ctx.sample_rate)
         (ctx.work_dir / "vocals_credit.txt").write_text("Vocals: Kokoro-82M by hexgrad (Apache-2.0), sung by Shantifier\n")
         return path
 

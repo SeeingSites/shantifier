@@ -27,6 +27,7 @@ which is what makes them sound like a group.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -330,7 +331,7 @@ def choose_transpose(shanty, center: float) -> int:
     if not pitches:
         return 0
     med = float(np.median(pitches))
-    return int(12 * round((center - med) / 12))
+    return int(12 * math.floor((center - med) / 12 + 0.5))  # a tie goes up: a low voice loses its words
 
 
 def phone_timeline(seg: Segment, consonant: float = 0.065) -> tuple[list[tuple[str, float, float]], float, float]:

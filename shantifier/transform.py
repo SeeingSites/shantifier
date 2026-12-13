@@ -333,8 +333,8 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
     held most during it (or the nearest pitch around it). Notes that fall
     between words (ad-libs, "ooh"s) are dropped so every note is a syllable.
     A long syllable that the singer bent over two clear pitches keeps both.
-    A blip of pitch (under a tenth of a second) is not trusted when a
-    steadier note is there.
+    A blip of pitch (under a tenth of a second) gives way to a steadier note
+    near the syllable before, when one is there.
     """
     words = [w for ln in lines if not ln.estimated for w in ln.words if w.end > w.start]
     if len(words) < 4 or not notes:
@@ -355,10 +355,16 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
             over = [(min(b, n.end) - max(a, n.start), n) for n in notes if min(b, n.end) > max(a, n.start)]
             over.sort(key=lambda x: -x[0])
             # A tracked note shorter than a tenth of a second is usually a
-            # slip on a consonant or a fading tail: a steadier note wins.
-            steady = [x for x in over if x[1].end - x[1].start >= 0.1] or over
+            # slip on a consonant or a fading tail: a steadier note under the
+            # syllable near the last one sung wins.
             if over:
-                pitch = steady[0][1].pitch
+                pitch = over[0][1].pitch
+                if over[0][1].end - over[0][1].start < 0.1 and out:
+                    steady = [
+                        n for _, n in over if n.end - n.start >= 0.1 and abs(n.pitch - out[-1].pitch) <= 4
+                    ]
+                    if steady:
+                        pitch = steady[0].pitch
             else:
                 pool = [n for n in notes if n.end - n.start >= 0.1] or notes
                 near = min(pool, key=lambda n: min(abs(n.start - b), abs(n.end - a)))

@@ -8,7 +8,13 @@ import math
 import numpy as np
 import soundfile as sf
 
-from shantifier.arrange import ArrangeOptions, Hit, bar_sections, build_arrangement
+from shantifier.arrange import (
+    SQUEEZE_LEAD,
+    ArrangeOptions,
+    Hit,
+    bar_sections,
+    build_arrangement,
+)
 from shantifier.lyrics import read_lyrics_file
 from shantifier.types import LyricLine, Note, Phrase, ScoreNote, Shanty, Word
 
@@ -50,7 +56,8 @@ def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
     assert not [n for n in fiddle.notes if call_span[0] <= n.start < call_span[1] - 0.6]
     # The squeezebox chords land on the off-eighths in the crew lines (oom-pah).
     chords = next(i for i in arr.midi.instruments if i.name == "Squeezebox (chords)")
-    resp = [n.start for n in chords.notes if 8 * spb <= n.start < 12 * spb]
+    # (The squeezebox speaks a little early so that its slow attack lands on the beat.)
+    resp = [n.start + SQUEEZE_LEAD for n in chords.notes if 8 * spb <= n.start + SQUEEZE_LEAD < 12 * spb]
     assert resp and all(round(((t / spb) % 1) * 3) in (1, 2) for t in resp)
     # The jig keeps going under the shantyman: bodhran DUM-da-da and light stabs.
     drum = [h.time / spb for h in arr.hits if h.kind in ("bodhran", "tip") and 4 * spb <= h.time < 8 * spb]
@@ -483,3 +490,18 @@ def test_only_lone_tracker_spikes_move():
     assert [n.pitch for n in _despike(ns(dip), 0, (0, 2, 4, 5, 7, 9, 11))] == dip
     off = [60, 61, 63, 61, 60]  # off-scale notes stay as sung
     assert [n.pitch for n in _despike(ns(off), 0, (0, 2, 4, 5, 7, 9, 11))] == off
+
+
+def test_crew_answer_sings_every_word_of_a_long_phrase():
+    from shantifier.form import _answer_rhythm, tag_notes
+
+    for style, most in (("6/8", 10), ("4/4", 7)):
+        for count in range(1, most + 1):
+            r = _answer_rhythm(count, style)
+            assert len(r) == count and all(b < c for (b, _), (c, _) in zip(r, r[1:]))
+    words = "and we will sail away from here tonight boys".split()
+    # Nine words, all crammed into the first beat: the rhythm must be rebuilt, not cut.
+    answer = [(w, 62 + k % 3, k * 0.05, 0.05) for k, w in enumerate(words)]
+    notes = tag_notes(answer, "6/8", 2, (0, 2, 3, 5, 7, 9, 10), 0, 4.0, 1 / 3)
+    sung = " ".join(n.word for n in sorted(notes, key=lambda n: n.beat) if n.word)
+    assert sung == " ".join(words)

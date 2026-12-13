@@ -193,7 +193,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # bars or more, or the last line; never just before the chorus comes
         # in, and never while the sentence runs on into the next line.
         long_line = cursor - block >= unit
-        go_on = nxt is not None and calls < 4 and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+        go_on = nxt is not None and calls < 6 and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
         if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None)):
             if nxt == "response" or not tags:
                 cursor = block + even(cursor - block)
@@ -260,15 +260,28 @@ _RUNS_ON = set(
 )
 
 
+# Words a line can't end a sentence on ("one day it all | will be gone").
+_OPEN_ENDS = set(
+    "the a an my your his her our their its this that these those all every some any no "
+    "ever never just and or but of to for with from in on at by into than "
+    "is are was were be been am will would can could should must might may shall do does did "
+    "i you he she we they gonna gotta wanna".split()
+)
+
+
 def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bool:
     """The next lyric line carries on this one's sentence: this line has no
-    closing punctuation and the next begins with a linking word, or the
+    closing punctuation and the next begins with a linking word or is a
+    short object ("all your lies"), this one ends on a word no sentence ends on, or the
     singer ran straight on into it (under an eighth of a second between)."""
     last = next((n.word for n in reversed(line) if n.word), "").rstrip()
     if last[-1:] in ".!?;:":
         return False
     first = (nxt_text.split() or [""])[0].strip(",.!?;:").lower()
-    if first in _RUNS_ON:
+    if first in _RUNS_ON or (len(nxt_text.split()) <= 3 and first in _OPEN_ENDS):
+        return True
+    end = (last.split() or [""])[-1].strip(",").lower()
+    if end in _OPEN_ENDS:
         return True
     ends = [n.src_end for n in line if n.src_end > 0]
     starts = [n.src_start for n in nxt if n.src_start > 0]
@@ -403,8 +416,7 @@ def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role:
     """A shanty tune for a line the song only chants.
 
     A spoken line has no tune to keep; a shanty line climbs and falls. A
-    line of six or more notes all on one pitch (or wavering between two a
-    semitone apart, as a pitch tracker hears speech) gets a tune with the same
+    line of six or more notes all on one pitch gets a tune with the same
     rhythm and words: it
     starts on the home chord (from the fifth below when it starts with a
     pickup), climbs to the fifth by two-thirds of the way, and comes down to
@@ -415,7 +427,7 @@ def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role:
     if len(notes) < 3:
         return notes
     pitches = [n.pitch for n in notes]
-    if max(pitches) - min(pitches) > 1 or len(notes) < 6:
+    if len(set(pitches)) > 1 or len(notes) < 6:
         return notes
     med = sorted(pitches)[len(pitches) // 2]
     home = tonic + 12 * round((med - 3 - tonic) / 12)
@@ -490,7 +502,21 @@ def _answer(notes: list[ScoreNote], text: str, step: float) -> list[tuple[str, i
     # the repeat is the phrase.
     low = [w.strip(",.!?;:").lower() for w in words]
     for m in range(len(low) // 2, 0, -1):
-        if low[-m:] == low[-2 * m : -m] and 3 <= sum(count_syllables(w) for w in low[-2 * m :]) <= _MAX_ANSWER:
+        if low[-m:] != low[-2 * m : -m]:
+            continue
+        # The whole sentence once, if it fits ("what is it that you want from
+        # me"); otherwise its repeat ("want from me, want from me").
+        body = []
+        cnt = 0
+        for i, n in enumerate(notes):
+            if n.word:
+                cnt += len(n.word.split())
+            if cnt >= len(low) - m:
+                body = notes[: i + 1]
+                break
+        if body and body[0].word and 3 <= sum(1 for n in body if n.word) <= _MAX_ANSWER:
+            return _sung(body, words[: len(low) - m])
+        if 3 <= sum(count_syllables(w) for w in low[-2 * m :]) <= _MAX_ANSWER:
             want = low[-2 * m :]
             for i in starts:
                 if [w.strip(",.!?;:").lower() for n in notes[i:] if n.word for w in n.word.split()] == want:
@@ -529,23 +555,39 @@ def _sung(seg: list[ScoreNote], words: list[str]) -> list[tuple[str, int, float,
 
 
 def _answer_rhythm(count: int, style: str) -> list[tuple[float, float]]:
-    """(beat, length) for ``count`` notes in the refrain's bars, from the
-    downbeat: one note a beat, the last held to the end; with more than four
-    notes the last is held from beat 3 and the later beats before it split in
-    a long-short (6/8) or two even (4/4) halves."""
+    """(beat, length) for ``count`` notes in the answer's bars, from the
+    downbeat: one note a beat, the last held to the end; with more notes than
+    beats, the latest beats before the last split first, in long-short (6/8)
+    or even halves (4/4), then into three eighths (6/8). Always ``count``
+    onsets (up to the eighths before the last beat)."""
     total = _TAG_BARS.get(style, 2) * {"6/8": 2, "4/4": 4, "3/4": 3}.get(style, 2)
-    halves = (2 / 3, 1 / 3) if style == "6/8" else (0.5, 0.5)
-    if count <= 4:
+    last = min(3.0, total - 1.0)
+    if count <= int(last) + 1:
         return [(float(b), 1.0) for b in range(count - 1)] + [(float(count - 1), total - (count - 1.0))]
-    m = count - 1
+    splits = [(2 / 3, 1 / 3), (1 / 3, 1 / 3, 1 / 3)] if style == "6/8" else [(0.5, 0.5)]
+    beats = [[1.0] for _ in range(int(last))]
+    need = count - 1 - len(beats)
+    for parts in splits:
+        for b in reversed(range(len(beats))):
+            if need <= 0:
+                break
+            if len(parts) > len(beats[b]):
+                need -= len(parts) - len(beats[b])
+                beats[b] = list(parts)
     out: list[tuple[float, float]] = []
-    split = set(range(3 - (m - 3), 3))  # the latest beats split first
-    for b in range(3):
-        if b in split:
-            out += [(float(b), halves[0]), (b + halves[0], halves[1])]
-        else:
-            out.append((float(b), 1.0))
-    return out + [(3.0, total - 3.0)]
+    for b, parts in enumerate(beats):
+        o = float(b)
+        for d in parts:
+            out.append((o, d))
+            o += d
+    out = out[: count - 1]
+    return out + [(last, total - last)]
+
+
+def _merge_tail(xs):
+    """Several answer notes sung as one (their words on its first note)."""
+    words = " ".join(x[0] for x in xs if x[0])
+    return (words,) + tuple(xs[-1][1:])
 
 
 def tag_notes(answer, style: str, tonic: int, scale: tuple[int, ...], phrase: int, at: float, step: float):
@@ -565,6 +607,12 @@ def tag_notes(answer, style: str, tonic: int, scale: tuple[int, ...], phrase: in
         onsets = q if q[-1] <= 3.0 + 1e-6 else [b for b, _ in _answer_rhythm(len(answer), style)]
     elif len(answer) > 1 and last < 1.0:
         onsets = [b for b, _ in _answer_rhythm(len(answer), style)]  # too cramped to sing as it was
+    if len(onsets) < len(answer):  # more notes than the bars hold: keep every word
+        answer = [x for k, x in enumerate(answer) if x[0] or k == 0]  # held notes go first
+        onsets = [b for b, _ in _answer_rhythm(len(answer), style)]
+        if len(answer) > len(onsets):
+            answer = answer[: len(onsets) - 1] + [_merge_tail(answer[len(onsets) - 1 :])]
+    assert len(onsets) == len(answer)
     out = []
     for k, (x, o) in enumerate(zip(answer, onsets)):
         word, pitch = x[0], x[1]

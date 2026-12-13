@@ -83,7 +83,8 @@ How the song is changed, and what is kept:
   runs straight on into the next). The answer is a whole phrase from the
   end of the song's own hook (the line it repeats most): from the line's
   start, a breath or a comma, up to nine syllables, sung to the hook's own
-  notes and rhythm in two bars of 6/8 (one of 4/4), with the band's chord
+  notes and rhythm in two bars of 6/8 (one of 4/4; a phrase too quick for
+  that is re-timed so that every word is still sung), with the band's chord
   holding its last note. So a song whose hook is "why do you always take and
   never give" gets the crew answering with that phrase. A song that repeats
   no line has no hook, so the crew echoes the end of the shantyman's own
@@ -93,11 +94,13 @@ How the song is changed, and what is kept:
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
 - **The band.** It starts with the crew stamping alone, then the squeezebox,
-  bass and bodhran come in. Under the shantyman it plays lighter (a squeezebox
+  bass and bodhran come in, and the fiddle plays the song's hook before
+  anyone sings. The squeezebox speaks a touch early (it is slow to sound), so
+  its oom-pah lands on the jig's beats. Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
   on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
   claps, and with singers the crew carries the tune alone (the band doubles
-  it only when nobody sings), with a tin whistle on the last chorus. It ends on a held chord and one last stamp. The bodhran,
+  it only when nobody sings). It ends on a held chord and one last stamp. The bodhran,
   stamps and claps are synthesised, not samples.
 - **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
   one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
@@ -242,7 +245,8 @@ cache), and for every line:
    pitch waver;
    `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
    with the harmony voices a diatonic third below, then spreads them across
-   the stereo field.
+   the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
+   the mix can lift them 3 dB over the crew's level.
 
 The shantyman is the `am_onyx` voice (`--lead-voice` picks another; `a+b`
 blends two) and the tune is moved by octaves near E3 (`--voice-center 52`).
