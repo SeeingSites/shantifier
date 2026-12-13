@@ -305,6 +305,22 @@ def test_form_echoes_the_line_when_no_line_repeats():
     assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
 
 
+def test_crew_comes_in_at_a_new_clause_of_a_long_sentence():
+    from shantifier.form import shape
+
+    def line(text):
+        words = text.split()
+        return ("call", text, [(k * 6 / len(words), 6 / len(words), w) for k, w in enumerate(words)])  # 3 bars
+
+    plan = _form_plan(
+        [line("the night is dark the sea runs high"), line("because the captain sold the ship"), line("to a man who never sailed")]
+    )
+    s = shape(plan, is_major=False)
+    # One sentence, nine bars: too long to sing through before the crew
+    # answers, so they come in before "because", never before "to".
+    assert [p.role for p in s.phrases] == ["call", "response", "call", "call", "response"]
+
+
 def test_form_splits_a_long_line_only_at_a_breath():
     from shantifier.form import shape
 

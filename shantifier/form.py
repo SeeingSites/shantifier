@@ -195,7 +195,18 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         long_line = cursor - block >= unit
         # ...but the shantyman isn't left alone for more than eight bars (a shanty crew breaks into a long sentence).
         go_on = nxt is not None and calls < 6 and cursor - block < 2 * unit and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
-        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None)):
+        # Look ahead: if the next sentence would carry the shantyman past those
+        # eight bars, the crew answers now, at this sentence's end, rather
+        # than breaking into the next one.
+        # Likewise inside a sentence too long to finish in those bars: the
+        # crew comes in where a new clause starts ("...somebody's suit |
+        # because there's no risk"), not wherever the eight bars run out.
+        worded = len(whole_text.split()) >= 3
+        ahead = cursor - block + (_sentence_bars(lines, k + 1, bpb) if nxt == "call" else 0)
+        if go_on and worded and ahead > 2 * unit and _first_word(lines[k + 1][0].text) in _CLAUSES:
+            go_on = False
+        crowded = not go_on and worded and nxt == "call" and ahead > 2 * unit
+        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None or crowded)):
             if nxt == "response" or not tags:
                 cursor = block + even(cursor - block)
                 block, calls = cursor, 0
@@ -273,6 +284,34 @@ _OPEN_ENDS = set(
     "is are was were be been am will would can could should must might may shall do does did "
     "i you he she we they gonna gotta wanna".split()
 )
+
+
+# Words that start a new clause: a crew can come in before one without
+# cutting the sentence's sense.
+_CLAUSES = set("because cause 'cause cuz when while if so and but".split())
+
+
+def _first_word(text: str) -> str:
+    return (text.split() or [""])[0].strip(",.!?;:").lower()
+
+
+def _sentence_bars(lines, j: int, bpb: int) -> int:
+    """Bars the sentence starting at lyric line ``j`` takes: that line and
+    every line it runs on into."""
+    bars = 0
+    while j < len(lines):
+        q, ns, more = lines[j]
+        end = max(n.beat + n.length for n in ns)
+        n_bars = max(1, int(math.ceil((end - 1e-6) / bpb)))
+        if n_bars > 1 and end - (n_bars - 1) * bpb <= bpb / 2:
+            n_bars -= 1  # a last note spilling up to half a bar over is cut back (see above)
+        bars += n_bars
+        if j + 1 >= len(lines) or lines[j + 1][0].role != "call":
+            break
+        if not more and not _continues(ns, lines[j + 1][1], lines[j + 1][0].text):
+            break
+        j += 1
+    return bars
 
 
 def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bool:
