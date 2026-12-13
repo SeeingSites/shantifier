@@ -215,7 +215,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         if lead is None:
             lead = SQUEEZE_LEAD if inst.program in SLOW_PROGRAMS and not inst.is_drum else 0.0
         s = max(0.0, s - lead)
-        inst.notes.append(pretty_midi.Note(vel(v), int(p), s, max(s + 0.05, b1 * spb - 0.012)))
+        inst.notes.append(pretty_midi.Note(vel(v), int(p), s, max(s + 0.05, b1 * spb - 0.012 - lead)))
 
     def strum(inst, v, pitches, beat, length, down=True):
         """All the strings, a few ms apart: low to high on a downstroke,
@@ -283,11 +283,24 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         final_chorus -= 1
     if final_chorus < 0:
         final_chorus = n_bars
-    # Its first two bars are the crew alone (voices, stamps, claps), when
-    # there was a chorus before it and it is long enough to come back from.
+    # The last crew passage long enough to come back from (four bars or
+    # more, after an earlier one) opens with two bars of the crew alone:
+    # voices, stamps and claps.
+    runs, start = [], None
+    for i, sec in enumerate(sections + ["end"]):
+        if sec == "response" and start is None:
+            start = i
+        elif sec not in ("response", "gap") and start is not None:
+            end = i
+            while sections[end - 1] == "gap":
+                end -= 1
+            runs.append((start, end))
+            start = None
     breakdown = set()
-    if final_chorus > first_response_bar and last_response_bar - final_chorus >= 3:
-        breakdown = {final_chorus, final_chorus + 1}
+    for a, b in reversed(runs):
+        if b - a >= 4 and a > first_response_bar:
+            breakdown = {a, a + 1}
+            break
     chord_at = {int(round(b / bpb)): v for b, v in shanty.chords}
     home = shanty.chords[0][1] if shanty.chords else [36 + shanty.tonic, 48 + shanty.tonic, 52 + shanty.tonic]
     intro_bars = sum(1 for s in sections if s == "intro")
@@ -375,6 +388,10 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
             chords.control_changes.append(pretty_midi.ControlChange(11, int(64 + 60 * k / 6), s + k * length * spb * 0.6 / 6))
     chords.control_changes.sort(key=lambda c: c.time)
 
+    for inst in (rhythm, chords, lead, bass, cello, tune, crew_pad, crew_harm):
+        if inst is not None:
+            untangle(inst)
+
     # Channel volume (CC7), pan (CC10) and reverb send (CC91).
     layout = [
         (rhythm, 104, 40),
@@ -395,6 +412,19 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
             pm.instruments.append(inst)
             used.append(inst.name)
     return Arrangement(pm, sorted(hits, key=lambda h: h.time), sections, kind, used)
+
+
+def untangle(inst: pretty_midi.Instrument) -> None:
+    """No note may still be sounding when the same pitch starts again: the
+    synth's note-off for the old note would silence the new one (a held
+    chord struck a little early for its slow attack was cut to a blip).
+    A note that runs into its own repeat ends 5 ms before it."""
+    last: dict[int, pretty_midi.Note] = {}
+    for n in sorted(inst.notes, key=lambda n: n.start):
+        prev = last.get(n.pitch)
+        if prev is not None and prev.end > n.start - 0.005:
+            prev.end = max(prev.start + 0.02, n.start - 0.005)
+        last[n.pitch] = n
 
 
 @dataclass
@@ -444,10 +474,18 @@ def _jig(c: _Bar, b0, voicing, full, playing, crew_in, crew):
     if not playing:
         return
     shape = _strum_shape(c, voicing)
+    rolls = bands.pick((False, True), c.key, 6)  # some jigs are picked in rolls rather than strummed
+    tones = chord_tones(voicing, 55 if c.rhythm.program == bands.BANJO else 52, 6)
     for b in range(c.bpb):
         beat = b0 + b
-        c.strum(c.rhythm, 84 if full else 68, shape, beat, 2 * c.eighth, down=True)
-        c.strum(c.rhythm, 66 if full else 54, shape, beat + 2 * c.eighth, c.eighth, down=False)
+        if rolls:
+            # A forward roll, one string per eighth: root-fifth-octave, then up and back.
+            for k, idx in enumerate(((0, 2, 3), (4, 3, 5))[b % 2]):
+                s = beat + k * c.eighth
+                c.note(c.rhythm, (80 if k == 0 else 66) - (0 if full else 10), tones[idx], s, s + 1.5 * c.eighth)
+        else:
+            c.strum(c.rhythm, 84 if full else 68, shape, beat, 2 * c.eighth, down=True)
+            c.strum(c.rhythm, 66 if full else 54, shape, beat + 2 * c.eighth, c.eighth, down=False)
         c.note(c.bass, 92 if full else 76, root if b % 2 == 0 else _fifth(root), beat, beat + 2.4 * c.eighth)
         c.hit(beat, "bodhran", (1.0 if b == 0 else 0.85) * (1 if full else 0.8), 1)
         c.hit(beat + c.eighth, "tip", 0.5 if full else 0.38, 1)
@@ -476,6 +514,7 @@ def _forebitter(c: _Bar, b0, voicing, full, playing, crew_in, crew):
             s = b0 + b + k * c.eighth
             c.note(c.rhythm, (78 if k == 0 else 66) - (0 if full else 8), tones[idx], s, s + (3 - k) * c.eighth)
     c.note(c.cello, 72 if full else 62, root + 12 if root + 12 <= 52 else root, b0, b0 + c.bpb)
+    c.note(c.bass, 84 if full else 74, root if root >= 31 else root + 12, b0, b0 + 0.9)  # the bottom: a plucked root on one
     c.hit(b0, "bodhran", 0.8 if full else 0.6, 1)
     if full:
         for b in range(1, c.bpb):
@@ -546,8 +585,8 @@ def _stomp(c: _Bar, b0, voicing, full, playing, crew_in, crew):
             if c.half and c.bpb == 4:
                 if b % 2 == 1:  # the skank on two and four
                     c.strum(c.rhythm, 70, shape, b0 + b, 0.4, down=True)
-            else:
-                c.strum(c.rhythm, 64, shape, b0 + b + 0.5, 0.25, down=True)
+            elif b % 2 == 1:  # a chop on two and four, with the claps (on every off-eighth it was a polka)
+                c.strum(c.rhythm, 64, shape, b0 + b, 0.3, down=True)
     else:
         _held(c, b0, voicing, 58, low=48)
 
@@ -572,8 +611,10 @@ def _halyard(c: _Bar, b0, voicing, full, playing, crew_in, crew):
         fifth = root + 19 if root + 19 <= 57 else root + 7
         c.note(c.cello, 66, fifth, b0, b0 + c.bpb)
         c.note(c.cello, 62, fifth - 7, b0, b0 + c.bpb)
-    elif not c.half:
-        c.hit(b0 + clap_at, "tip", 0.5, 1)
+    else:
+        # Under the shantyman: the drum marks the pull, softly.
+        c.hit(b0, "bodhran", 0.65, 1)
+        c.hit(b0 + clap_at, "tip", 0.45, 1)
 
 
 def _waltz(c: _Bar, b0, voicing, full, playing, crew_in, crew):

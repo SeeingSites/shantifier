@@ -350,13 +350,16 @@ def test_form_hook_keeps_its_tune_but_sings_its_own_words():
     assert [n.word for n in b] == w2  # with its own words
 
 
-def test_form_answer_is_one_bar_in_four_four():
+def test_form_answer_takes_two_bars_in_four_four():
     from shantifier.form import shape
 
     plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
     s = shape(plan, is_major=False)
     tag = s.phrases[1]
-    assert tag.refrain and tag.text == "a short line" and tag.end_beat - tag.start_beat == 4
+    assert tag.refrain and tag.text == "a short line" and tag.end_beat - tag.start_beat == 8
+    # The answer is spread over both bars, not squeezed into the first.
+    sung = [n for n in s.melody if n.phrase == tag.index]
+    assert max(n.beat for n in sung) - tag.start_beat >= 4
 
 
 def test_form_starts_after_the_intro_even_when_the_song_sings_late():
