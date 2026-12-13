@@ -59,8 +59,8 @@ How the song is changed, and what is kept:
 
   | Band | Chosen for | What plays |
   | --- | --- | --- |
-  | `stomp` | wordy or fast songs (rap, dance, fast pop) | the pub shanty: voices over stamps on one and three and claps on two and four (on a fast song, a stamp on one and a clap on three), a low bass, and on the crew lines one colour: an accordion chord, a fiddle holding the fifth or a banjo chopping the offbeats |
-  | `halyard` | brisk minor songs | a slow pull: a bowed bass under the shantyman, one heavy stamp on the first beat, and on the crew lines a swelling concertina, cello fifths and a clap halfway through the bar |
+  | `stomp` | wordy songs (rap) and fast major ones | the pub shanty: voices over stamps on one and three and claps on two and four (on a fast song, a stamp on one and a clap on three), a low bass, and on the crew lines one colour: an accordion chord, a fiddle holding the fifth or a banjo chopping the offbeats |
+  | `halyard` | brisk and fast minor songs | a slow pull: a bowed bass under the shantyman, one heavy stamp on the first beat, and on the crew lines a swelling concertina, cello fifths and a clap halfway through the bar |
   | `forebitter` | minor songs at a walking pace | a minor 6/8 sea ballad: fingerpicked guitar or harp, a cello, a soft bodhran, a tin whistle, fiddle or flute |
   | `capstan` | steady major songs | a 4/4 capstan march: banjo or guitar strumming, bass on one and three, a concertina with the crew, bodhran, stamps and claps |
   | `jig` | lively major songs | a 6/8 forecastle jig: guitar or banjo strumming the lilt, accordion holding the chords, bass, bodhran DUM-da-da, fiddle or whistle |

@@ -49,6 +49,7 @@ def test_each_kind_of_song_gets_its_own_band():
     assert choose_band(101, True, 4, 4.2) == "stomp"  # wordy (a rap)
     assert choose_band(148, True, 4, 2.0) == "stomp"  # fast
     assert choose_band(129, False, 4, 2.0) == "halyard"  # brisk minor: a slow pull
+    assert choose_band(148, False, 4, 2.0) == "halyard"
     assert choose_band(102, False, 4, 2.0) == "forebitter"  # minor at a walk
     assert choose_band(112, True, 4, 2.0) == "capstan"  # steady major
     assert choose_band(135, True, 4, 2.0) == "jig"  # lively major

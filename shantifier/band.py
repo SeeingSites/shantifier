@@ -6,14 +6,14 @@ suits its tempo, key and feel instead of one fixed accompaniment:
 
 * **stomp**: the modern "pub" shanty, 4/4. Mostly voices over a stamping crew
   (stamp, clap), a deep bass and little else; at a fast tempo the stamps
-  fall on every other beat. Suits fast and wordy songs (rap, dance, R&B).
+  fall on every other beat. Suits wordy songs (rap) and fast major ones.
 * **capstan**: a marching 4/4 for walking the capstan round: strummed banjo
   or guitar, a concertina holding the chords, bass on one and three,
   bodhran. Suits steady major-key songs.
 * **halyard**: a slow pull, 4/4 felt in long bars: a bowed bass and cello
   under the shantyman, the crew heaving on the first beat with a
-  concertina swelling under them. Suits brisk minor-key songs, slowed to
-  half their pulse.
+  concertina swelling under them. Suits brisk and fast minor-key songs,
+  felt at half their pulse.
 * **jig**: the 6/8 forecastle jig: guitar strumming the lilt, fiddle,
   accordion holding the chords, bodhran DUM-da-da. Suits lively major songs.
 * **forebitter**: a minor 6/8 ballad, the song sailors sang off watch:
@@ -69,10 +69,12 @@ def choose_band(tempo: float, is_major: bool, meter: int, notes_per_second: floa
     (beats per bar) and how wordy it is (sung notes per second)."""
     if meter == 3:
         return "waltz"
-    if notes_per_second >= 3.5 or tempo >= 142:
-        return "stomp"  # wordy or fast: voices and stamps, the band out of the way
+    if notes_per_second >= 3.5:
+        return "stomp"  # wordy: voices and stamps, the band out of the way
     if not is_major:
         return "halyard" if tempo >= 118 else "forebitter"
+    if tempo >= 142:
+        return "stomp"  # fast: stamps on every other beat
     return "capstan" if tempo < 116 else "jig"
 
 
