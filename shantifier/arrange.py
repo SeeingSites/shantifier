@@ -16,7 +16,8 @@ MuseScore General sounds best):
 * **Crew lines (responses and the crew's refrain)**: everyone in:
   squeezebox "oom-pah" (bass on the beat, chord on the off-eighths),
   bodhran, tambourine, crew claps, and the squeezebox and fiddle doubling
-  the tune; a tin whistle joins on the last chorus.
+  the tune on the choruses (not on the crew's short answer, which stays
+  clear); a tin whistle joins on the last chorus.
 * **Ending**: a held chord with a last stomp, clap and drum stroke.
 
 6/8 is a swinging jig feel (stomp on each dotted-quarter beat, clap on the
@@ -202,13 +203,18 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
     band_in = intro_bars // 2  # stomps alone for the first half of the intro
 
     # ---- the tune: doubled by instruments on crew lines; carried by them when nobody sings
+    refrains = {p.index for p in shanty.phrases if getattr(p, "refrain", False)}
     for n in shanty.melody:
         role = roles.get(n.phrase, "call")
         bar = int(n.beat // bpb)
         b0, b1 = n.beat, n.beat + n.length
         if role == "response":
-            # With singers the doubling stays under the voices (same notes, same range).
+            # With singers the doubling stays under the voices (same notes, same
+            # range). The crew's short answer is theirs alone: doubled, the
+            # band masked it.
             under = 6 if opts.vocals_present else 0
+            if opts.vocals_present and n.phrase in refrains:
+                continue
             note(squeeze_tune, n.velocity - 14 - under, n.pitch + acc_shift, b0, b1)
             note(fiddle, n.velocity - 16 - under, n.pitch + fid_shift, b0, b1)
             if bar >= final_chorus:

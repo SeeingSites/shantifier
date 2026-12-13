@@ -190,7 +190,7 @@ def _form_plan(lines, style="6/8"):
     return Shanty(style, "dorian", 2, 112.0, bpb, sub, 2 * bpb, melody, phrases, chords, float(t + 2 * bpb))
 
 
-def test_form_splits_long_calls_and_uses_one_refrain():
+def test_form_echoes_the_line_when_no_line_repeats():
     from shantifier.form import shape
 
     words = "and every light along the road is fading in the mirror".split()
@@ -198,13 +198,30 @@ def test_form_splits_long_calls_and_uses_one_refrain():
     plan = _form_plan([("call", " ".join(words), long_call), ("call", "short line here", [(0, 1, "short"), (1, 1, "line"), (2, 1, "here")])])
     s = shape(plan, is_major=False)
     roles = [(p.role, p.text) for p in s.phrases]
-    assert [r for r, _ in roles] == ["call", "response", "call", "response", "call", "response"]
-    # Nothing repeats, so the hook is the last line, and its end is the answer.
-    assert {t for r, t in roles if r == "response"} == {"short line here"}
+    # No breath and no comma in the long line, so it isn't cut mid-sentence;
+    # it is long enough to get its own answer, and so does the last line.
+    assert [r for r, _ in roles] == ["call", "response", "call", "response"]
+    # Nothing repeats, so the crew echoes the end of the line it answers.
+    for (r1, t1), (r2, t2) in zip(roles, roles[1:]):
+        if r2 == "response":
+            assert r1 == "call" and t1.endswith(t2) and 3 <= len(t2.split()) <= 7
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
-    # No two phrases overlap, and every word is still sung once.
+    # No two phrases overlap.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
     assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
+
+
+def test_form_splits_a_long_line_only_at_a_breath():
+    from shantifier.form import shape
+
+    words = "the wind blows cold, and every sail is torn across the bay".split()
+    notes = [(k * 1.0, 1.0, w) for k, w in enumerate(words)]  # 12 beats: 6 bars of 6/8
+    plan = _form_plan([("call", " ".join(words), notes)])
+    s = shape(plan, is_major=False)
+    calls = [p.text for p in s.phrases if p.role == "call"]
+    assert calls == ["the wind blows cold,", "and every sail is torn across the bay"]
+    # One lyric line: the crew doesn't answer between its halves.
+    assert [p.role for p in s.phrases] == ["call", "call", "response"]
 
 
 def test_form_hook_keeps_its_tune_but_sings_its_own_words():
@@ -306,11 +323,16 @@ def test_form_chords_keep_moving_and_the_refrain_cadences():
     assert best < 6  # never more than three changes' worth on one chord
     tag = next(p for p in s.phrases if p.role == "response")
     first = int(round(tag.start_beat / bpb))
-    # The refrain ends on the home chord, from a chord that fits its first bar.
-    assert roots[first + 1] == s.tonic % 12
-    chord = dict((int(round(b / bpb)), c) for b, c in s.chords)[first]
-    first_note = min((n for n in s.melody if n.phrase == tag.index), key=lambda n: n.beat)
-    assert first_note.pitch % 12 in {p % 12 for p in chord}
+    # The answer opens on a chord that fits its first bar and ends on one
+    # that holds its last note: home, whenever the home chord holds it.
+    chords = dict((int(round(b / bpb)), c) for b, c in s.chords)
+    tune = sorted((n for n in s.melody if n.phrase == tag.index), key=lambda n: n.beat)
+    assert tune[0].pitch % 12 in {p % 12 for p in chords[first]}
+    end_chord = {p % 12 for p in chords[first + 1]}
+    assert tune[-1].pitch % 12 in end_chord
+    home = {(s.tonic + d) % 12 for d in (0, 3, 7)}
+    if tune[-1].pitch % 12 in home:
+        assert roots[first + 1] == s.tonic % 12
 
 
 def test_form_crew_answers_with_the_end_of_the_songs_own_hook():
@@ -319,29 +341,36 @@ def test_form_crew_answers_with_the_end_of_the_songs_own_hook():
     third = 1 / 3
     hook_words = "we will sail away tonight".split()
     hook = [(k * 2 * third, 2 * third, w) for k, w in enumerate(hook_words)]
-    verse = [(k * 2 * third, 2 * third, w) for k, w in enumerate("the wind is cold".split())]
-    verse2 = [(k * 2 * third, 2 * third, w) for k, w in enumerate("the sea is wide".split())]
+
+    def verse(text):
+        return ("call", text, [(k * 2 * third, 2 * third, w) for k, w in enumerate(text.split())])
+
     plan = _form_plan(
-        [
-            ("call", "the wind is cold", verse),
-            ("response", "we will sail away tonight", hook),
-            ("call", "the sea is wide", verse2),
-            ("response", "we will sail away tonight", hook),
-        ]
+        [verse("the wind is cold"), verse("the night is long"), verse("the sea is wide"), ("response", " ".join(hook_words), hook)]
+        + [verse("the stars are out"), verse("the moon is high"), verse("the ship is fast"), ("response", " ".join(hook_words), hook)]
     )
     hook_pitches = [60, 62, 64, 65, 67]
     for n in plan.melody:
-        if n.phrase in (1, 3):
+        if n.phrase in (3, 7):
             n.pitch = hook_pitches[hook_words.index(n.word)]
     s = shape(plan, is_major=True)
+    roles = [p.role for p in s.phrases]
+    # A couplet, the crew's answer, the third line, then the chorus itself.
+    assert roles == ["call", "call", "response", "call", "response"] * 2
     refrains = [p for p in s.phrases if p.refrain]
     # The hook is short and starts after a rest: the crew sings all of it.
-    assert refrains and {p.text for p in refrains} == {"we will sail away tonight"}
+    assert len(refrains) == 2 and {p.text for p in refrains} == {"we will sail away tonight"}
     sung = [n for n in s.melody if n.phrase == refrains[0].index]
     assert [n.word for n in sung] == hook_words
-    # The hook's own notes, the last one on a note of the home chord.
-    assert [n.pitch for n in sung][:4] == [60, 62, 64, 65]
-    assert sung[-1].pitch % 12 in {(s.tonic + d) % 12 for d in (0, 4, 7, 3)}
+    # The hook's own notes in the hook's own rhythm, and the band's chord
+    # under its last note holds that note (the tune isn't bent to the chord).
+    assert [n.pitch for n in sung] == hook_pitches
+    assert abs(sung[-1].beat + sung[-1].length - refrains[0].end_beat) < 1e-6
+    chord = max((c for c in s.chords if c[0] <= sung[-1].beat + 1e-6), key=lambda c: c[0])[1]
+    assert sung[-1].pitch % 12 in {p % 12 for p in chord}
+    # The answers come back at a steady distance: whole four-bar phrases.
+    bpb = s.beats_per_bar
+    assert (refrains[1].start_beat - refrains[0].start_beat) % (4 * bpb) == 0
 
 
 def test_form_keeps_the_songs_own_tune():

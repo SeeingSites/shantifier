@@ -184,20 +184,42 @@ def similar(a: str, b: str) -> float:
     return SequenceMatcher(None, normalise(a).split(), normalise(b).split()).ratio()
 
 
+_FILLER = set("oh ooh ohh ah yeah yea hey la na da woah whoa uh huh mm mmm hmm ay yo".split())
+_COUNTS = set("one two three four five six seven eight nine ten".split())
+
+
+def _real_line(text: str) -> bool:
+    """A line with words to sing, not a count-in ("one two three") or filler ("oh yeah")."""
+    ws = [w for w in normalise(text).split() if w not in _FILLER]
+    return len([w for w in ws if w not in _COUNTS]) >= 2
+
+
+def repeat_counts(texts: list[str], near: float = 0.9) -> list[int]:
+    """How many times each line is sung (near-exact repeats only; 0 for filler and counts)."""
+    return [sum(similar(t, o) >= near for o in texts) if _real_line(t) else 0 for t in texts]
+
+
 def hook_index(texts: list[str]) -> int:
-    """Index of the song's hook: the line it repeats most (the first time it
-    is sung). With no repeated line, the last line, as the line a song most
-    often ends its verse on."""
-    if not texts:
-        return -1
-    counts = [sum(similar(t, o) >= 0.75 for o in texts) if t.strip() else 0 for t in texts]
-    top = max(counts)
-    if top >= 2:
-        return counts.index(top)
-    for i in range(len(texts) - 1, -1, -1):
-        if texts[i].strip():
-            return i
-    return -1
+    """Index of the line the crew answers with: the song's hook, or -1 when
+    the song repeats no line (then the crew echoes the shantyman instead).
+
+    The hook is the repeated line (sung at least twice, near word for word;
+    count-ins and filler don't count) that carries the most singing: times
+    sung, by its length up to seven syllables, so a five-line chorus beats a
+    three-word tag. Of a repeated block, its last line, where a chorus
+    usually lands."""
+    from .transform import count_syllables  # transform imports this module
+
+    counts = repeat_counts(texts)
+    best, best_score = -1, 0.0
+    for i, (t, c) in enumerate(zip(texts, counts)):
+        if c < 2:
+            continue
+        syl = sum(max(1, count_syllables(w)) for w in t.split())
+        sc = c * min(syl, 7) + (0.5 if i + 1 >= len(texts) or counts[i + 1] < 2 else 0.0)
+        if sc > best_score:
+            best, best_score = i, sc
+    return best
 
 
 def answer_words(text: str, min_syl: int = 4, max_syl: int = 7) -> str:
@@ -230,7 +252,7 @@ def shanty_lyric_sheet(lines: list[LyricLine], roles: list[str], title: str = ""
         out.append(title.upper())
         out.append("")
     hook = hook_index([ln.text for ln in lines])
-    answer = answer_words(lines[hook].text) if hook >= 0 else ""
+    answer = answer_words(lines[hook].text) if hook >= 0 else ""  # else: echo each call
     calls_since_answer = 0
     for i, (line, role) in enumerate(zip(lines, roles)):
         next_role = roles[i + 1] if i + 1 < len(roles) else None
@@ -240,8 +262,8 @@ def shanty_lyric_sheet(lines: list[LyricLine], roles: list[str], title: str = ""
         else:
             out.append(f"SHANTYMAN: {line.text}")
             calls_since_answer += 1
-            if answer and calls_since_answer == 2 and next_role != "response":
-                out.append(f"CREW:      {answer}")
+            if calls_since_answer == 2 and next_role != "response":
+                out.append(f"CREW:      {answer or answer_words(line.text)}")
                 calls_since_answer = 0
     return "\n".join(out) + "\n"
 
@@ -264,10 +286,14 @@ def line_roles(lines: list[LyricLine], answer_verses: bool = True) -> list[str]:
     lines with its own refrain instead (see form.py), so verses stay with
     the shantyman.
     """
-    counts = [sum(similar(ln.text, other.text) >= 0.75 for other in lines) for ln in lines]
+    counts = repeat_counts([ln.text for ln in lines])
     top = max(counts, default=1)
     if top >= 2:
-        roles = ["response" if c == top else "call" for c in counts]
+        # The whole chorus goes to the crew: every line the song repeats, or
+        # just the most repeated when the song repeats most of its lines.
+        roles = ["response" if c >= 2 else "call" for c in counts]
+        if roles.count("response") > 0.6 * len(roles):
+            roles = ["response" if c == top else "call" for c in counts]
     else:
         roles = ["call"] * len(lines)
     frac = roles.count("response") / max(1, len(roles))

@@ -43,25 +43,20 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
         assert abs(n["beat"] * 6 - round(n["beat"] * 6)) < 1e-6
     # First sung note on a downbeat; the choruses go to the crew.
     assert plan["melody"][0]["beat"] % 2 == 0
-    # Shanty form: long verse lines are split into two calls, the crew answers
-    # each call with the same refrain (or sings the chorus), and ends the song.
-    # The refrain is the end of the song's own hook, the chorus line.
+    # Shanty form: the shantyman sings the verse lines, the crew sings the
+    # song's own chorus; a verse that runs straight into the chorus needs no
+    # extra answer, and nothing is sung that isn't in the song.
     roles = [(p["role"], p["refrain"]) for p in plan["phrases"]]
-    call, answer, chorus = ("call", False), ("response", True), ("response", False)
-    assert roles == ([call, answer] * 3 + [call, chorus, chorus]) * 2 + [answer]
-    refrains = {p["text"] for p in plan["phrases"] if p["refrain"]}
-    assert len(refrains) == 1
-    (refrain,) = refrains
-    assert refrain and any(p["text"].endswith(refrain) for p in plan["phrases"] if not p["refrain"])
+    call, chorus = ("call", False), ("response", False)
+    assert roles == [call, call, chorus, chorus] * 2
     calls = [p["text"] for p in plan["phrases"] if p["role"] == "call"]
-    assert calls[:2] == ["The radio hums along the road", "tonight we're gone"]
+    assert calls[:2] == ["The radio hums along the road tonight we're gone", "And every light is fading in the mirror"]
     # Every line starts within half a bar of a bar line, and lines don't overlap.
     spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
     for (a0, a1), (b0, _) in zip(spans, spans[1:]):
         assert b0 >= a1 - 1e-6
     sheet = (tmp_path / "out" / "shanty-lyrics.txt").read_text()
     assert "CREW:      Oh we'll keep on driving" in sheet
-    assert f"CREW:      {refrain}" in sheet
 
 
 @needs_fluidsynth
