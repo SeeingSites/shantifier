@@ -368,9 +368,13 @@ def test_form_crew_answers_with_the_end_of_the_songs_own_hook():
     assert abs(sung[-1].beat + sung[-1].length - refrains[0].end_beat) < 1e-6
     chord = max((c for c in s.chords if c[0] <= sung[-1].beat + 1e-6), key=lambda c: c[0])[1]
     assert sung[-1].pitch % 12 in {p % 12 for p in chord}
-    # The answers come back at a steady distance: whole four-bar phrases.
+    # Each answer starts a pair of bars, with at most a bar's wait after
+    # the line it answers.
     bpb = s.beats_per_bar
-    assert (refrains[1].start_beat - refrains[0].start_beat) % (4 * bpb) == 0
+    for r in refrains:
+        assert r.start_beat % (2 * bpb) == 0
+        before = max(p.end_beat for p in s.phrases if p.end_beat <= r.start_beat + 1e-6)
+        assert r.start_beat - before <= bpb + 1e-6
 
 
 def test_form_keeps_the_songs_own_tune():
