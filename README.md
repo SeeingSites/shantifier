@@ -28,8 +28,8 @@ including the soundtrack of a video file.
 ## What it does
 
 The goal is a shanty that is still obviously *that song*: the same words on
-the same tune, but sung by a shantyman and his crew over a squeezebox, fiddle
-and stamping feet. Nothing of the original recording is played back by
+the same tune, but sung by a shantyman and his crew over a folk band and
+stamping feet. Nothing of the original recording is played back by
 default: the song is only used for its melody, chords, key, tempo, phrase
 structure and lyrics. The band is a new arrangement and the singing is a new
 voice.
@@ -40,8 +40,8 @@ voice.
 | 2. Stems | Demucs `htdemucs` | Splits vocals from the accompaniment. |
 | 3. Analysis | librosa (pYIN, beat tracker, chroma) | Beat grid and bar lines, key, and the sung melody as notes. |
 | 4. Lyrics | faster-whisper | Words with timings, lined up to the melody notes. |
-| 5. Shanty plan | `transform.py`, `form.py` | Swing to 6/8 (or stomp in 4/4), move to a modal key, lay the lines out in shanty form with the crew answering, new chords. |
-| 6. Arrangement | pretty_midi, `percussion.py` | A new band: squeezebox, fiddle, double bass, bodhran, tin whistle, and a crew stamping and clapping (synthesised). |
+| 5. Shanty plan | `band.py`, `transform.py`, `form.py` | Pick the kind of shanty band that suits the song, set its meter (swung 6/8, 4/4 or 3/4) and tempo, move to a modal key, lay the lines out in shanty form with the crew answering, new chords. |
+| 6. Arrangement | pretty_midi, `percussion.py` | A new band for that kind of shanty (banjo, guitar, harp, concertina, accordion, fiddle, whistle, cello, bass, bodhran), and a crew stamping and clapping (synthesised). |
 | 7. Vocals | Kokoro-82M (pluggable) | A rough-voiced shantyman sings the verse lines and a crew of six voices, some in harmony, answers. See [Vocals](#vocals). |
 | 8. Render | FluidSynth + MuseScore General | MIDI to audio; one shared room, a bus compressor, WAV and MP3. |
 
@@ -54,9 +54,24 @@ How the song is changed, and what is kept:
   tracker trusts pYIN's own voicing (gated by loudness) rather than its
   confidence score, which is low on rough or breathy pop vocals and used to
   drop most of the singing.
-- **Rhythm feel.** Each beat of the original becomes one dotted-quarter beat of
-  a swinging 6/8, so straight eighths turn into long-short pairs. `--style 4/4`
-  keeps it straight with a stomp-clap groove instead.
+- **Which shanty.** A shanty isn't one sound, so each song gets the band that
+  suits it (`--band` picks one):
+
+  | Band | Chosen for | What plays |
+  | --- | --- | --- |
+  | `stomp` | wordy or fast songs (rap, dance, fast pop) | the pub shanty: voices over stamps on one and three and claps on two and four (on a fast song, a stamp on one and a clap on three), a low bass, and on the crew lines one colour: an accordion chord, a fiddle holding the fifth or a banjo chopping the offbeats |
+  | `halyard` | brisk minor songs | a slow pull: a bowed bass under the shantyman, one heavy stamp on the first beat, and on the crew lines a swelling concertina, cello fifths and a clap halfway through the bar |
+  | `forebitter` | minor songs at a walking pace | a minor 6/8 sea ballad: fingerpicked guitar or harp, a cello, a soft bodhran, a tin whistle, fiddle or flute |
+  | `capstan` | steady major songs | a 4/4 capstan march: banjo or guitar strumming, bass on one and three, a concertina with the crew, bodhran, stamps and claps |
+  | `jig` | lively major songs | a 6/8 forecastle jig: guitar or banjo strumming the lilt, accordion holding the chords, bass, bodhran DUM-da-da, fiddle or whistle |
+  | `waltz` | songs in 3/4 | a sea waltz: harp or guitar arpeggios, concertina, bass |
+
+  Within a band the instruments change from song to song (banjo or guitar,
+  fiddle or whistle), so two songs of the same kind still sound different.
+- **Rhythm feel.** In the 6/8 bands each beat of the original becomes one
+  dotted-quarter beat, so straight eighths turn into long-short pairs; the
+  4/4 bands keep it straight. `--style 6/8` or `--style 4/4` picks the meter
+  (and a band to suit it) instead.
 - **Harmony.** The mode keeps the tune: minor songs stay in natural minor
   (Aeolian); a major song goes Mixolydian (the folk and shanty major, with a
   flat seventh) when its tune hardly touches the seventh, so only the chords
@@ -96,20 +111,25 @@ How the song is changed, and what is kept:
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
-- **The band.** It starts with the crew stamping alone, then the squeezebox,
-  bass and bodhran come in, and the fiddle plays the song's hook before
-  anyone sings. The squeezebox speaks a touch early (it is slow to sound), so
-  its oom-pah lands on the jig's beats (the second off-eighth chord, struck
-  again right after the first, a little earlier still). Under the shantyman it plays lighter (a squeezebox
-  drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
-  on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
-  claps, and with singers the crew carries the tune alone (the band doubles
-  it only when nobody sings). It ends on a held chord and one last stamp. The bodhran,
-  stamps and claps are synthesised, not samples.
-- **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
-  one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
-- **Tempo.** Taken from the song and kept at a work-song pace (at most 112
-  dotted-quarter beats a minute in 6/8, 120 in 4/4); `--tempo` overrides it.
+- **The band.** It starts with the crew stamping alone, then the band comes
+  in, and its lead instrument (fiddle, whistle, cello or harmonica) plays the
+  song's hook before anyone sings. Under the shantyman it thins out so his
+  words carry, and the lead echoes the end of his line in the rest after it;
+  on the crew lines everyone plays, the crew claps, and with singers the
+  crew carries the tune alone (the band doubles it only when nobody sings).
+  The last chorus opens with the band out, just the crew's voices, stamps
+  and claps, for two bars. Guitar and banjo chords are strummed (each
+  string a few milliseconds apart, down and up); concertinas and bowed
+  strings speak a touch early, since they are slow to sound. It ends on a
+  held chord and one last stamp. The bodhran, stamps and claps are
+  synthesised, not samples.
+- **Waltz time.** Songs in 3/4 are detected and become a sea waltz; with
+  `--style 6/8` each bar is regrouped into one bar of 6/8 instead.
+- **Tempo.** Taken from the song and kept at a work-song pace (at most 118
+  dotted-quarter beats a minute for the jig, 108 for the sea ballad, 128
+  for the capstan march, 150 for the waltz and 160 for the stomp and the
+  halyard, which stamp on every other beat when it's fast); `--tempo`
+  overrides it.
 
 ## Install
 
@@ -189,7 +209,7 @@ the published checksums. Nothing is added to this repository.
 
 ```
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
-         [--style 6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
+         [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
          [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
          [--lead-voice am_onyx] [--grit 0.4] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
@@ -224,7 +244,7 @@ account.
 | --- | --- |
 | `auto` (default) | `kokoro`, or `none` if the voice can't be installed. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
-| `none` | Instrumental shanty. The fiddle sings the shantyman lines; squeezebox, fiddle and a men's "aah" chorus sing the crew lines. |
+| `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |
 | `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
 | `command` | Runs any program you choose, for example a local singing synthesizer, or a script that calls a cloud singing API. |
@@ -251,7 +271,8 @@ cache), and for every line:
    `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
    with the harmony voices a diatonic third below, then spreads them across
    the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
-   the mix can lift them 5 dB over the crew's level, and the band steps
+   the mix can lift them 5 dB over the voices' level (set against the band
+   first, so the lift isn't evened back out), and the band steps
    aside under them however loud the crew is.
 
 The shantyman is the `am_onyx` voice (`--lead-voice` picks another; `a+b`

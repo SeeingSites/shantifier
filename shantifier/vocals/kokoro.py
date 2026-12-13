@@ -558,7 +558,7 @@ def hold_level(audio: np.ndarray, sung: np.ndarray, min_hold: float = 0.45, limi
     from scipy.ndimage import uniform_filter1d
 
     per = len(audio) / len(sung)
-    env = np.sqrt(uniform_filter1d(audio.astype(np.float64) ** 2, max(1, int(0.03 * SR)))) + 1e-9
+    env = np.sqrt(np.maximum(uniform_filter1d(audio.astype(np.float64) ** 2, max(1, int(0.03 * SR))), 0.0)) + 1e-9
     gain = np.ones(len(audio))
     edges = np.flatnonzero(np.diff(np.concatenate([[0], sung.astype(int), [0]])))
     lim = 10 ** (limit_db / 20)

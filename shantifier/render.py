@@ -127,17 +127,18 @@ def mix(
         wet_send = wet_send + (perc + claps) * 0.3
     if voc is not None:
         voc = fit_length(voc, n)
-        lead = None
-        if lead_wav is not None and Path(lead_wav).exists():
-            # The shantyman's lines come up on their own. The voices' overall
-            # level below stays the same, so this sets him against the crew.
-            lead = fit_length(_stereo(read_audio(lead_wav, sr=sr)[0]), n)
-            voc = voc + (10 ** (LEAD_LIFT_DB / 20) - 1.0) * lead
-        # A touch of saturation to glue the voices, measured after the lift so
-        # it doesn't squash the shantyman back down.
+        # A touch of saturation to glue the voices, then the voices' level
+        # against the band, both set from the voices as sung.
         peak = np.abs(voc).max() + 1e-9
         voc = np.tanh(voc * (1.3 / peak)) / np.tanh(1.3) * peak
-        voc = voc * (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        vg = (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        voc = voc * vg
+        lead = None
+        if lead_wav is not None and Path(lead_wav).exists():
+            # Then the shantyman's lines come up on their own, on top of that
+            # level (not normalised back down), so he is heard over the band.
+            lead = fit_length(_stereo(read_audio(lead_wav, sr=sr)[0]), n) * vg
+            voc = voc + (10 ** (LEAD_LIFT_DB / 20) - 1.0) * lead
         # While someone sings, the band steps out of the voice's way; under
         # the shantyman alone it steps aside fully however loud the crew is.
         env = _envelope(voc, sr)

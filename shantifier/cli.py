@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .band import BANDS
 from .transform import TransformOptions
 
 
@@ -24,7 +25,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="recompute every stage, ignoring the cache")
 
     g = p.add_argument_group("shanty style")
-    g.add_argument("--style", choices=["6/8", "4/4"], default="6/8", help="swinging 6/8 or stompy 4/4")
+    g.add_argument(
+        "--style",
+        choices=["auto", "6/8", "4/4"],
+        default="auto",
+        help="meter: auto (whatever suits the band), swinging 6/8 or marching 4/4",
+    )
+    g.add_argument(
+        "--band",
+        choices=list(BANDS),
+        default=None,
+        help="which shanty band plays (default: chosen from the song's tempo, key and feel): "
+        + "; ".join(f"{k}: {b.blurb}" for k, b in BANDS.items()),
+    )
     g.add_argument(
         "--mode",
         choices=["auto", "dorian", "aeolian", "mixolydian", "keep"],
@@ -92,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
         no_lyrics=args.no_lyrics,
         whisper_model=args.whisper_model,
         language=args.language,
-        transform=TransformOptions(style=args.style, mode=args.mode, bpm=args.tempo),
+        transform=TransformOptions(style=args.style, band=args.band, mode=args.mode, bpm=args.tempo),
         vocals=args.vocals,
         fetch_voice=not args.no_voice_download,
         vocal_cmd=args.vocal_cmd,

@@ -15,64 +15,151 @@ from shantifier.arrange import (
     bar_sections,
     build_arrangement,
 )
+from shantifier.band import BANDS, choose_band
 from shantifier.lyrics import read_lyrics_file
 from shantifier.types import LyricLine, Note, Phrase, ScoreNote, Shanty, Word
 
 
-def _plan(style="6/8"):
-    bpb = 2 if style == "6/8" else 4
+def _plan(style="6/8", band="jig", bpm=112.0, choruses=1):
+    bpb = {"6/8": 2, "4/4": 4, "3/4": 3}[style]
     sub = 3 if style == "6/8" else 2
-    # intro: 2 bars; call: bars 2-3; response: bars 4-5; outro: 2 bars
+    # intro: 2 bars; then (call: 2 bars, response: 2 bars) per chorus; outro: 2 bars
     melody, phrases = [], []
-    for idx, (role, bar0) in enumerate([("call", 2), ("response", 4)]):
-        phrases.append(Phrase(idx, bar0 * bpb, (bar0 + 2) * bpb, role, text=f"line {idx}"))
-        for k in range(2 * bpb):
+    lines = [(role, 2 + 4 * c + 2 * (role == "response")) for c in range(choruses) for role in ("call", "response")]
+    for idx, (role, bar0) in enumerate(lines):
+        n_bars = 4 if role == "response" and choruses > 1 and idx == len(lines) - 1 else 2
+        phrases.append(Phrase(idx, bar0 * bpb, (bar0 + n_bars) * bpb, role, text=f"line {idx}"))
+        for k in range(n_bars * bpb):
             melody.append(ScoreNote(beat=bar0 * bpb + k, length=1.0, pitch=60 + k % 5, velocity=90, phrase=idx, word="la"))
-    total = 8 * bpb
-    chords = [(b * bpb, [36, 48, 52, 55]) for b in range(8)]
-    return Shanty(style, "dorian", 0, 112.0, bpb, sub, 2 * bpb, melody, phrases, chords, float(total))
+    total = (phrases[-1].end_beat // bpb + 2) * bpb
+    chords = [(b * bpb, [36, 48, 52, 55]) for b in range(int(total // bpb))]
+    return Shanty(style, "dorian", 0, bpm, bpb, sub, 2 * bpb, melody, phrases, chords, float(total), band=band)
+
+
+def _named(arr, prefix):
+    return next(i for i in arr.midi.instruments if i.name.startswith(prefix))
 
 
 def test_bar_sections_follow_the_phrases():
     assert bar_sections(_plan()) == ["intro", "intro", "call", "call", "response", "response", "outro", "outro"]
 
 
-def test_arrangement_is_a_shanty_band_with_stomps_and_claps():
+def test_each_kind_of_song_gets_its_own_band():
+    # tempo, major, beats per bar, sung notes per second
+    assert choose_band(101, True, 4, 4.2) == "stomp"  # wordy (a rap)
+    assert choose_band(148, True, 4, 2.0) == "stomp"  # fast
+    assert choose_band(129, False, 4, 2.0) == "halyard"  # brisk minor: a slow pull
+    assert choose_band(102, False, 4, 2.0) == "forebitter"  # minor at a walk
+    assert choose_band(112, True, 4, 2.0) == "capstan"  # steady major
+    assert choose_band(135, True, 4, 2.0) == "jig"  # lively major
+    assert choose_band(100, True, 3, 2.0) == "waltz"
+    assert set(BANDS) == {"stomp", "halyard", "forebitter", "capstan", "jig", "waltz"}
+
+
+def test_the_bands_sound_different():
+    plans = {
+        "jig": _plan("6/8", "jig"),
+        "forebitter": _plan("6/8", "forebitter"),
+        "capstan": _plan("4/4", "capstan"),
+        "stomp": _plan("4/4", "stomp"),
+        "halyard": _plan("4/4", "halyard"),
+        "waltz": _plan("3/4", "waltz"),
+    }
+    lineups = {}
+    for name, plan in plans.items():
+        arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+        assert arr.band == name
+        assert any(h.kind == "stomp" for h in arr.hits) and any(h.kind == "clap" for h in arr.hits)
+        lineups[name] = frozenset(arr.players)
+    assert len(set(lineups.values())) == len(lineups)  # no two bands share a line-up
+    # The pub stomp is mostly voices and stamps: a bass and at most one colour.
+    assert len(lineups["stomp"]) <= 3
+
+
+def test_jig_band_strums_the_lilt():
     plan = _plan()
     arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
-    names = {i.name for i in arr.midi.instruments}
-    assert {"Squeezebox (chords)", "Fiddle", "Double bass", "Tambourine", "Squeezebox (drone)"} <= names
     spb = 60 / plan.bpm
     stomps = [h.time for h in arr.hits if h.kind == "stomp"]
     claps = [h.time for h in arr.hits if h.kind == "clap" and h.time < 12 * spb - 0.01]  # outro aside
     # Stomps from the first beat; claps on the second beat of each 6/8 bar once the crew is in.
     assert min(stomps) == 0.0
     assert claps and all(abs((t / spb) % 2 - 1) < 1e-6 for t in claps)
-    resp_start = 8 * spb
-    assert any(t >= resp_start for t in claps)
-    # With singers, the fiddle stays off the shantyman's notes (it only answers after the line).
-    fiddle = next(i for i in arr.midi.instruments if i.name == "Fiddle")
-    call_span = (4 * spb, 8 * spb - 0.01)
-    assert not [n for n in fiddle.notes if call_span[0] <= n.start < call_span[1] - 0.6]
-    # The squeezebox chords land on the off-eighths in the crew lines (oom-pah).
-    chords = next(i for i in arr.midi.instruments if i.name == "Squeezebox (chords)")
-    # (The squeezebox speaks a little early so that its slow attack lands on the beat.)
-    resp = [n.start + SQUEEZE_LEAD for n in chords.notes if 8 * spb <= n.start + SQUEEZE_LEAD < 12 * spb]
-    assert resp and all(round(((t / spb) % 1) * 3) in (1, 2) for t in resp)
-    # The jig keeps going under the shantyman: bodhran DUM-da-da and light stabs.
+    # With singers, the lead stays off the shantyman's notes (it only answers after the line).
+    lead = next(i for i in arr.midi.instruments if i.program in (40, 78))
+    assert not [n for n in lead.notes if 4 * spb <= n.start < 8 * spb - 0.6]
+    # Guitar or banjo: a downstroke on each beat (low string first), an upstroke on its last eighth.
+    strings = next(i for i in arr.midi.instruments if i.program in (25, 105))
+    onsets = sorted({round((n.start / spb) * 3) for n in strings.notes if 4 * spb <= n.start < 12 * spb})
+    assert {o % 3 for o in onsets} == {0, 2}
+    beat = [n for n in strings.notes if abs(n.start - 8 * spb) < 0.1]
+    assert sorted(beat, key=lambda n: n.start)[0].pitch == min(n.pitch for n in beat)
+    # The accordion holds the chord with the crew (no oom-pah stabs), and is out under the shantyman.
+    acc = next(i for i in arr.midi.instruments if i.program in (21, 23))
+    assert all(n.end - n.start > 1.5 * spb for n in acc.notes)
+    assert not [n for n in acc.notes if 4 * spb <= n.start + SQUEEZE_LEAD < 8 * spb]
+    # Under the shantyman the bodhran keeps the DUM-da-da going.
     drum = [h.time / spb for h in arr.hits if h.kind in ("bodhran", "tip") and 4 * spb <= h.time < 8 * spb]
     assert sorted({round((b % 1) * 3) for b in drum}) == [0, 1, 2]
-    call_stabs = [n for n in chords.notes if 4 * spb <= n.start < 8 * spb]
-    assert call_stabs and max(n.velocity for n in call_stabs) < 70
-    # The tambourine marks the beat, not the weak eighths.
-    tamb = next(i for i in arr.midi.instruments if i.name == "Tambourine")
+    tamb = _named(arr, "Tambourine")
     assert tamb.notes and all(abs((n.start / spb) % 1) < 0.05 or abs((n.start / spb) % 1) > 0.95 for n in tamb.notes)
 
 
-def test_instrumental_arrangement_gives_the_tune_to_fiddle_and_crew():
-    arr = build_arrangement(_plan("4/4"), ArrangeOptions(vocals_present=False, humanize=False))
-    names = {i.name for i in arr.midi.instruments}
-    assert "Crew (aahs)" in names and "Fiddle" in names
+def test_fast_pub_stomp_stamps_every_other_beat():
+    plan = _plan("4/4", "stomp", bpm=148)
+    arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+    spb = 60 / plan.bpm
+    body = [h for h in arr.hits if h.time < 16 * spb - 0.01]
+    assert {round(h.time / spb) % 4 for h in body if h.kind == "stomp"} == {0}
+    assert {round(h.time / spb) % 4 for h in body if h.kind == "clap"} == {2}
+    plan = _plan("4/4", "stomp", bpm=100)
+    arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+    spb = 60 / plan.bpm
+    body = [h for h in arr.hits if h.time < 16 * spb - 0.01]
+    assert {round(h.time / spb) % 4 for h in body if h.kind == "stomp"} == {0, 2}
+    assert {round(h.time / spb) % 4 for h in body if h.kind == "clap"} == {1, 3}
+
+
+def test_halyard_crew_heaves_on_the_first_beat():
+    plan = _plan("4/4", "halyard", bpm=130)
+    arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+    spb = 60 / plan.bpm
+    crew = [h for h in arr.hits if 16 * spb <= h.time < 24 * spb]
+    stomps = [h for h in crew if h.kind == "stomp"]
+    assert {round(h.time / spb) % 4 for h in stomps} == {0} and min(h.level for h in stomps) > 1.1
+    assert {round(h.time / spb) % 4 for h in crew if h.kind == "clap"} == {2}
+    # The concertina swells into each heave.
+    chords = next(i for i in arr.midi.instruments if i.program in (21, 23))
+    assert [c for c in chords.control_changes if c.number == 11]
+
+
+def test_instruments_change_from_song_to_song():
+    lineups = set()
+    for first in range(40, 52):
+        plan = _plan("4/4", "capstan")
+        plan.melody[0].pitch = first
+        arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+        lineups.add(frozenset(arr.players))
+    assert len(lineups) >= 3
+
+
+def test_last_chorus_starts_with_the_crew_alone():
+    plan = _plan(choruses=3)
+    arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
+    spb = 60 / plan.bpm
+    last = plan.phrases[-1]
+    gap = (last.start_beat * spb, (last.start_beat + 2 * plan.beats_per_bar) * spb - 0.1)
+    band = [n for i in arr.midi.instruments for n in i.notes if gap[0] <= n.start < gap[1]]
+    assert not band
+    assert [h for h in arr.hits if gap[0] <= h.time < gap[1] and h.kind == "clap"]
+    after = [n for i in arr.midi.instruments for n in i.notes if gap[1] + 0.1 <= n.start < last.end_beat * spb]
+    assert after
+
+
+def test_instrumental_arrangement_gives_the_tune_to_the_band_and_crew():
+    arr = build_arrangement(_plan("4/4", "capstan"), ArrangeOptions(vocals_present=False, humanize=False))
+    names = set(arr.players)
+    assert "Crew (aahs)" in names and "Concertina (tune)" in names
     kinds = {h.kind for h in arr.hits}
     assert kinds == {"stomp", "clap", "bodhran", "tip"}
 
