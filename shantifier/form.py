@@ -208,11 +208,19 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # A shantyman sings alone for ten seconds or so before the crew comes
         # back in; past that the crew answers at the next line's end.
         alone = (cursor - block) * bpb * 60.0 / s.bpm
+        # "maybe you hate me | but you..." is one thought: a short line isn't
+        # answered just before the "but" that finishes it.
+        short_but = (
+            nxt == "call"
+            and len(whole_text.split()) <= 5
+            and _first_word(lines[k + 1][0].text) in _CLAUSES
+            and whole_text.rstrip()[-1:] not in ".!?;:"
+        )
         go_on = (
             nxt is not None
             and cursor - block < 4 * unit
             and alone < SOLO_SECONDS
-            and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+            and (_continues(whole, lines[k + 1][1], lines[k + 1][0].text) or short_but)
         )
         # Look ahead: if the next sentence would carry the shantyman past those
         # eight bars, the crew answers now, at this sentence's end, rather
@@ -222,7 +230,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # because there's no risk"), not wherever the eight bars run out.
         worded = len(whole_text.split()) >= 3
         ahead = cursor - block + (_sentence_bars(lines, k + 1, bpb) if nxt == "call" else 0)
-        if go_on and worded and ahead > 2 * unit and _first_word(lines[k + 1][0].text) in _CLAUSES:
+        if go_on and not short_but and worded and ahead > 2 * unit and _first_word(lines[k + 1][0].text) in _CLAUSES:
             go_on = False
         crowded = not go_on and worded and nxt == "call" and ahead > 2 * unit
         if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None or crowded)):
