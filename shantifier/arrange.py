@@ -241,12 +241,16 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
 
     rhythm_prog = bands.pick(spec.rhythm, key, 1)
     chords_prog = bands.pick(spec.chords, key, 2)
-    lead_prog = bands.pick(spec.lead, key, 3)
+    # The lead suits the tune's register: a high tune gets the whistle or
+    # fiddle, a low one the harmonica or cello.
+    by_height = sorted(spec.lead, key=lambda p: -LEAD_CENTRE.get(p, 74))
+    median = float(np.median([n.pitch for n in shanty.melody])) if shanty.melody else 60.0
+    lead_prog = by_height[int(np.clip((70 - median) // 5, 0, len(by_height) - 1))]
     bass_prog = bands.pick(spec.bass, key, 4)
     if kind == "stomp":
         # The pub shanty's one colour on the crew lines: a quiet accordion
         # chord, a fiddle holding the fifth, or a banjo chopping the offbeats.
-        colour = ("accordion", "fiddle", "banjo")[key % 3]
+        colour = ("accordion", "fiddle", "banjo")[bands.pick((0, 1, 2), key, 5)]
         rhythm_prog = bands.BANJO if colour == "banjo" else 0
         chords_prog = bands.VIOLIN if colour == "fiddle" else bands.ACCORDION
     rhythm = player(rhythm_prog) if rhythm_prog else None

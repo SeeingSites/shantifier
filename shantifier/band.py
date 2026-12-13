@@ -29,6 +29,7 @@ whistle...) so two songs in the same kind still sound different.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 
 # General MIDI programs (MuseScore General has good ones for all of these).
@@ -57,8 +58,8 @@ class Band:
 BANDS = {
     "stomp": Band("stomp", "4/4", 160, (BANJO, STEEL_GUITAR, 0), (ACCORDION, VIOLIN), (VIOLIN, HARMONICA), (ACOUSTIC_BASS, CONTRABASS), "a stamping pub shanty: voices, stamps, claps and a deep bass"),
     "capstan": Band("capstan", "4/4", 128, (BANJO, STEEL_GUITAR), (BANDONEON, ACCORDION), (VIOLIN, HARMONICA, WHISTLE), (ACOUSTIC_BASS,), "a capstan march: strummed banjo or guitar, concertina, bass and bodhran"),
-    "halyard": Band("halyard", "4/4", 160, (0,), (BANDONEON, ACCORDION), (CELLO, WHISTLE), (CONTRABASS,), "a slow halyard pull: bowed bass and cello, the crew heaving on the beat"),
-    "jig": Band("jig", "6/8", 118, (STEEL_GUITAR, BANJO), (ACCORDION, BANDONEON), (VIOLIN, WHISTLE), (ACOUSTIC_BASS,), "a forecastle jig: guitar, fiddle, accordion and bodhran in 6/8"),
+    "halyard": Band("halyard", "4/4", 160, (0,), (BANDONEON, ACCORDION), (CELLO, WHISTLE, VIOLIN, HARMONICA), (CONTRABASS,), "a slow halyard pull: bowed bass and cello, the crew heaving on the beat"),
+    "jig": Band("jig", "6/8", 118, (STEEL_GUITAR, BANJO), (ACCORDION, BANDONEON), (VIOLIN, WHISTLE, FLUTE), (ACOUSTIC_BASS,), "a forecastle jig: guitar, fiddle, accordion and bodhran in 6/8"),
     "forebitter": Band("forebitter", "6/8", 108, (NYLON_GUITAR, HARP), (ACCORDION, BANDONEON), (WHISTLE, VIOLIN, FLUTE), (CELLO,), "a minor 6/8 sea ballad: fingerpicked guitar or harp, cello, tin whistle"),
     "waltz": Band("waltz", "3/4", 150, (HARP, NYLON_GUITAR), (ACCORDION, BANDONEON), (VIOLIN, WHISTLE), (ACOUSTIC_BASS,), "a sea waltz: harp or guitar arpeggios, concertina and bass"),
 }
@@ -90,4 +91,5 @@ def band_for_style(style: str, is_major: bool) -> str:
 def pick(choices: tuple[int, ...], key: int, salt: int = 0) -> int:
     """One of a band's instrument choices, fixed for a song (``key``) so a
     re-run sounds the same, but different from song to song."""
-    return choices[(key * 7 + salt * 3) % len(choices)]
+    digest = hashlib.blake2b(f"{key}:{salt}".encode(), digest_size=4).digest()
+    return choices[int.from_bytes(digest, "big") % len(choices)]

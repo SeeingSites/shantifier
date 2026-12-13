@@ -87,7 +87,7 @@ def test_jig_band_strums_the_lilt():
     assert min(stomps) == 0.0
     assert claps and all(abs((t / spb) % 2 - 1) < 1e-6 for t in claps)
     # With singers, the lead stays off the shantyman's notes (it only answers after the line).
-    lead = next(i for i in arr.midi.instruments if i.program in (40, 78))
+    lead = next(i for i in arr.midi.instruments if i.program in (40, 73, 78))
     assert not [n for n in lead.notes if 4 * spb <= n.start < 8 * spb - 0.6]
     # Guitar or banjo: a downstroke on each beat (low string first), an upstroke on its last eighth.
     strings = next(i for i in arr.midi.instruments if i.program in (25, 105))
@@ -141,7 +141,7 @@ def test_instruments_change_from_song_to_song():
         plan.melody[0].pitch = first
         arr = build_arrangement(plan, ArrangeOptions(vocals_present=True, humanize=False))
         lineups.add(frozenset(arr.players))
-    assert len(lineups) >= 3
+    assert len(lineups) >= 3  # the strings and the chords are each picked on their own
 
 
 def test_last_chorus_starts_with_the_crew_alone():
