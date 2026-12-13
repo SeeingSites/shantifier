@@ -60,10 +60,10 @@ How the song is changed, and what is kept:
   | Band | Chosen for | What plays |
   | --- | --- | --- |
   | `stomp` | wordy songs (rap) and fast major ones | the pub shanty: voices over stamps on one and three and claps on two and four (on a fast song, a stamp on one and a clap on three), a low bass, and on the crew lines one colour: an accordion chord, a fiddle holding the fifth or a banjo chopping the offbeats |
-  | `halyard` | brisk and fast minor songs | a slow pull: a bowed bass under the shantyman, one heavy stamp on the first beat, and on the crew lines a swelling concertina, cello fifths and a clap halfway through the bar |
+  | `halyard` | brisk and fast minor songs | a slow pull: a bowed bass under the shantyman with a soft bodhran tip and a quiet cello fifth, one heavy stamp on the first beat, and on the crew lines a swelling concertina or fiddle double stops, cello fifths and a clap halfway through the bar |
   | `forebitter` | minor songs at a walking pace | a minor 6/8 sea ballad: fingerpicked guitar or harp, a cello, a soft bodhran, a tin whistle, fiddle or flute |
-  | `capstan` | steady major songs | a 4/4 capstan march: banjo or guitar strumming, bass on one and three, a concertina with the crew, bodhran, stamps and claps |
-  | `jig` | lively major songs | a 6/8 forecastle jig: guitar or banjo strumming the lilt, accordion holding the chords, bass, bodhran DUM-da-da, fiddle or whistle |
+  | `capstan` | steady major songs | a 4/4 capstan march: banjo or guitar strumming, bass on one and three, a concertina or fiddle double stops with the crew, bodhran, stamps and claps |
+  | `jig` | lively major songs | a 6/8 forecastle jig: a banjo rolling the lilt or a guitar strumming it down and up (under the shantyman, just one soft stroke a beat), accordion or fiddle double stops holding the chords, bass, bodhran DUM-da-da, fiddle or whistle |
   | `waltz` | songs in 3/4 | a sea waltz: harp or guitar arpeggios, concertina, bass |
 
   Within a band the instruments change from song to song (banjo or guitar,
@@ -105,8 +105,11 @@ How the song is changed, and what is kept:
   that is re-timed so that every word is still sung), with the band's chord
   holding its last note. So a song whose hook is "why do you always take and
   never give" gets the crew answering with that phrase. A song that repeats
-  no line has no hook, so the crew echoes the end of the shantyman's own
-  line instead, the way a crew repeats the shantyman. Notes are kept as the
+  no whole line still gets one refrain the whole way through: the end of the
+  line that shares the most words with the others ("when we get scared to
+  live" / "when we get scared to love"), or else of its first line, which is
+  often its title. The shantyman sings alone for about ten seconds at most
+  before the crew comes back in, at the end of a line, never inside one. Notes are kept as the
   song sang them; only a lone pitch-tracker spike is moved back by octaves.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
@@ -260,12 +263,15 @@ cache), and for every line:
 1. turns each word into phonemes with espeak-ng and splits them into
    syllables;
 2. lays the syllables on the tune: consonants just before the beat (taking
-   at most 30% of the note before), the vowel held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
+   at most half of the note before, and a word's final consonants at most
+   45% of its note), the vowel held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
    which Kokoro keeps clearer than one long sound), glides between notes and a little vibrato on long ones;
 3. asks the model how loud it would say it, lifts the held vowels, and then
    evens out any vowel held over half a second (by up to 8 dB) so it neither
    fades nor swells;
-4. puts every sung vowel back on its note with the WORLD vocoder
+4. puts every sung vowel back on its note with the WORLD vocoder, and only
+   the vowels: the consonants stay as Kokoro said them, crossfaded in over
+   20 ms, so words stay clear
    ([pyworld](https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder),
    MIT): Kokoro takes the pitch it's given only as a hint, so on its own
    about a third of each note drifted off and the lines sounded spoken; now
@@ -416,7 +422,7 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  form.py              shanty form: lines on bar lines, calls in pairs, the crew answering with the song's hook or an echo
+  form.py              shanty form: lines on bar lines, calls in pairs, the crew answering with the song's hook or one refrain from its words
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)
