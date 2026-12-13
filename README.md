@@ -245,7 +245,7 @@ account.
 
 | `--vocals` | What you hear |
 | --- | --- |
-| `auto` (default) | `kokoro`, or `none` if the voice can't be installed. |
+| `auto` (default) | `soulx` when SoulX-Singer is installed, else `kokoro`, or `none` if no voice can be installed. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
 | `soulx` | The same shantyman and crew, sung by [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer), a real singing model: held notes, slides and sung vowels instead of a speaking voice made to sing. Slower (several seconds of work per second sung on a CPU) and a 2.8 GB download; see [SoulX-Singer](#soulx-singer). |
 | `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |

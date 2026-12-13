@@ -32,7 +32,7 @@ from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
 from .kokoro import KokoroCrewBackend, kokoro_installed
 from .retime import RetimeBackend
-from .soulx import SoulXCrewBackend
+from .soulx import SoulXCrewBackend, soulx_ready
 
 BACKENDS: dict[str, type[VocalBackend]] = {
     "none": InstrumentalBackend,
@@ -47,8 +47,11 @@ BACKENDS: dict[str, type[VocalBackend]] = {
 
 
 def default_backend_name() -> str:
-    """``auto``: the built-in Kokoro crew when its model is installed, else instrumental."""
-    return "kokoro" if kokoro_installed() else "none"
+    """``auto``: SoulX-Singer when it is installed (it needs Kokoro too, for
+    its voice prompts), else the Kokoro crew, else instrumental."""
+    if not kokoro_installed():
+        return "none"
+    return "soulx" if soulx_ready() else "kokoro"
 
 
 def get_backend(name: str, **options) -> VocalBackend:

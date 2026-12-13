@@ -65,6 +65,15 @@ def soulx_installed(root: Path | None = None) -> bool:
     return (root / "model.pt").exists() and (root / "code" / "soulxsinger").is_dir()
 
 
+def soulx_ready() -> bool:
+    """Installed, with its Python dependencies (``pip install 'shantifier[soulx]'``)."""
+    if not soulx_installed():
+        return False
+    import importlib.util
+
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers", "omegaconf", "g2p_en"))
+
+
 @lru_cache(maxsize=1)
 def _cmudict() -> dict:
     import cmudict

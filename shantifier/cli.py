@@ -59,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--vocals",
         default="auto",
-        help="who sings: auto (the built-in Kokoro crew; its voice model, about 350 MB, is downloaded on "
+        help="who sings: auto (SoulX-Singer when installed, else the built-in Kokoro crew, whose model, about 350 MB, is downloaded on "
         "first use; instrumental if that fails), "
         "kokoro (a shantyman and a crew of male voices sing the lyrics), none (instrumental), "
         "soulx (the same crew sung by the SoulX-Singer singing model; shantify-voice install soulx), "
