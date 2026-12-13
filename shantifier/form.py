@@ -14,13 +14,18 @@ rebuilds the timeline the way a shanty is sung:
 * A shantyman line longer than four bars is split at the word nearest its
   middle (again, until every part is four bars or less) into short calls.
 * After each shantyman call that is not followed by the crew, the crew
-  answers with the same short refrain ("Roll, boys, roll and go!"), so the song
-  trades call and response the whole way through. The shantyman's next
-  pickup may cut the refrain's last note short, as singers overlap.
+  answers with the same short refrain taken from the song itself: the last
+  few words of its hook (the line it repeats most), sung to the hook's own
+  notes, so the song trades call and response the whole way through and the
+  answer is still the song. The shantyman's next pickup may cut the
+  refrain's last note short, as singers overlap.
 * The hook is sung to the same tune and chords every time it comes back,
   with its own words when they fit the same notes.
 * Chords are re-picked from the mode two bars at a time, so they move at a
   shanty's pace and fit the tune.
+* The tune is the song's own: lines keep their notes (moved into the mode
+  and onto the beat); only a line the song chants on one or two notes is
+  given a shanty tune.
 * The song ends with the crew's refrain on the home chord.
 
 Only the voice-synth backends use this. Re-timing the original singer
@@ -33,27 +38,13 @@ import math
 from copy import deepcopy
 from dataclasses import replace
 
-from .lyrics import similar
+from .lyrics import hook_index, similar
 from .transform import MODE_CHORDS, chord_set, count_syllables, voice_chord
 from .types import Phrase, ScoreNote, Shanty
 
-# Crew answers in the spirit of work songs: generic calls ("haul away",
-# "heave ho"), not lines from any particular shanty. Five syllables each,
-# stressed STRONG STRONG STRONG weak STRONG, so any of them fits the tune.
-# A song uses one of them (``refrain``) every time, as a shanty does. ("Way,
-# hey" is the classic, but the voice can't make "way" and "hey" carry over a
-# band: a speech recognizer hears other words. "Roll, boys, roll and go!",
-# the answer of the old shanty "Sally Brown", comes through best: about four
-# words in five; "Heave ho" loses its soft h and is heard as "Eve".)
-CREW_TAGS = ["Roll, boys, roll and go!", "Heave ho, and away!", "Haul, boys, and away!", "Pull, boys, pull away!"]
-
-# (beat, length, scale degree index) per syllable, per style. Degree index:
-# 0 = tonic, 2 = third, 4 = fifth, 1 = second (of the mode's scale).
-_TAG_TUNE = {
-    "6/8": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 2 / 3, 2), (2 + 2 / 3, 1 / 3, 1), (3.0, 1.0, 0)],
-    "4/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 1.0, 0)],
-    "3/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 3.0, 0)],
-}
+# The crew's refrain fits in two bars of 6/8 (one of 4/4): up to seven
+# notes, the last held on the second bar's downbeat.
+_MAX_ANSWER = 7
 _TAG_BARS = {"6/8": 2, "4/4": 1, "3/4": 2}
 
 SCALES = {
@@ -70,7 +61,7 @@ def _scale(shanty: Shanty, is_major: bool) -> tuple[int, ...]:
     return SCALES[shanty.mode]
 
 
-def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW_TAGS[0]) -> Shanty:
+def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     """Return a copy of ``shanty`` laid out in shanty form (see module doc)."""
     s = deepcopy(shanty)
     bpb = s.beats_per_bar
@@ -83,13 +74,14 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
     phrases = sorted((p for p in s.phrases if p.index in by_phrase), key=lambda p: p.start_beat)
     if not phrases:
         return s
-    center = sorted(n.pitch for n in s.melody)[len(s.melody) // 2]
 
     # 1. Tidy each line on its own (beats relative to the line's anchor bar).
     lines: list[tuple[Phrase, list[ScoreNote]]] = []
     hooks: list[tuple[str, list[ScoreNote]]] = []
+    tidied: list[list[ScoreNote]] = []
     for p in phrases:
         notes = _give_tune(_tidy(by_phrase[p.index], bpb, step, max_hold), s.tonic, scale, p.role)
+        tidied.append(notes)
         if p.role == "response" and p.text:
             for text, tune in hooks:
                 if similar(text, p.text) >= 0.75:
@@ -108,6 +100,12 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
             else:
                 todo[:0] = parts
 
+    # The crew's answer: the end of the song's hook, to the hook's notes.
+    hook = hook_index([p.text for p in phrases])
+    refrain = _answer(tidied[hook], phrases[hook].text, step) if hook >= 0 else None
+    if refrain is None:
+        tags = False
+
     # 2. Pack them, with crew answers after shantyman lines.
     melody: list[ScoreNote] = []
     new_phrases: list[Phrase] = []
@@ -118,11 +116,13 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
 
     def add_tag(bar: int) -> int:
         idx = len(new_phrases)
-        text = refrain
-        notes = tag_notes(text, s.style, s.tonic, scale, center, idx, bar * bpb)
+        text = " ".join(w for w, _ in refrain if w)
+        notes = tag_notes(refrain, s.style, s.tonic, scale, idx, bar * bpb)
         melody.extend(notes)
         end = bar * bpb + _TAG_BARS.get(s.style, 2) * bpb
-        new_phrases.append(Phrase(index=idx, start_beat=notes[0].beat, end_beat=end, role="response", text=text))
+        new_phrases.append(
+            Phrase(index=idx, start_beat=notes[0].beat, end_beat=end, role="response", text=text, refrain=True)
+        )
         blocks.append((bar, _TAG_BARS.get(s.style, 2), "tag"))
         return bar + _TAG_BARS.get(s.style, 2)
 
@@ -333,38 +333,23 @@ def _degree_pitch(home: int, scale: tuple[int, ...], d: int) -> int:
 def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role: str) -> list[ScoreNote]:
     """A shanty tune for a line the song only chants.
 
-    Rapped or spoken lines (and some pop lines) sit on one or two notes; a
-    shanty line climbs and falls. A line of five or more notes on two
-    pitches or fewer gets a new tune with the same rhythm and words: it
+    A spoken line has no tune to keep; a shanty line climbs and falls. A
+    line of six or more notes all on one pitch gets a tune with the same
+    rhythm and words: it
     starts on the home chord (from the fifth below when it starts with a
     pickup), climbs to the fifth by two-thirds of the way, and comes down to
     the second (the crew's refrain then lands home) or, for a crew line, to
-    home itself. Beats get chord tones, the notes between step. Other lines
-    keep their tune; only runs of four or more notes on one pitch are broken
-    up, every other note moving to the next chord tone up.
+    home itself. Beats get chord tones, the notes between step. Every other
+    line keeps the song's own tune.
     """
     if len(notes) < 3:
         return notes
     pitches = [n.pitch for n in notes]
-    runs, r = [], 1
-    for a, b in zip(pitches, pitches[1:]):
-        r = r + 1 if a == b else 1
-        runs.append(r)
-    flat = len(set(pitches)) <= 2 and len(notes) >= 5
-    if not flat and max(runs, default=1) < 4:
+    if len(set(pitches)) > 1 or len(notes) < 6:
         return notes
     med = sorted(pitches)[len(pitches) // 2]
     home = tonic + 12 * round((med - 3 - tonic) / 12)
     out = [replace(n) for n in notes]
-    if not flat:
-        run = 1
-        for k in range(1, len(out)):
-            run = run + 1 if pitches[k] == pitches[k - 1] else 1
-            if run >= 3 and run % 2 == 1:
-                # the next chord tone up: two scale steps
-                deg = min(range(-14, 22), key=lambda d: abs(_degree_pitch(home, scale, d) - pitches[k]))
-                out[k].pitch = _degree_pitch(home, scale, deg + 2)
-        return out
     n = len(out)
     end = 1 if role == "call" else 0
     pickup = out[0].beat < -1e-6
@@ -396,29 +381,83 @@ def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role:
     return out
 
 
-def tag_notes(text: str, style: str, tonic: int, scale: tuple[int, ...], center: int, phrase: int, at: float):
-    """The crew's refrain as notes: five syllables falling from the fifth to the tonic."""
-    tune = _TAG_TUNE.get(style, _TAG_TUNE["6/8"])
-    words = [w.strip(",!.") for w in text.split()]
-    sylls: list[str] = []
-    for w in words:
-        c = max(1, count_syllables(w))
-        sylls.append(w)
-        sylls.extend([""] * (c - 1))
-    sylls = (sylls + [""] * len(tune))[: len(tune)]
-    # Tonic in the octave that puts the refrain around the tune's middle.
-    home = tonic + 12 * round((center - 3 - tonic) / 12)
+def _answer(notes: list[ScoreNote], text: str, step: float) -> list[tuple[str, int]] | None:
+    """The crew's answer from a line of the song: its last words, three to
+    seven notes (the whole line if it is shorter), each note with the word
+    it starts ("" for a word's later syllables) and its pitch.
+
+    The answer starts where the line has a natural break if it can: after a
+    rest, at the line's start or after a comma, and not on a small linking
+    word ("and never give" would be a fragment; "take and never give" is a
+    phrase); with a choice, the longer answer.
+    """
+    starts = [i for i, n in enumerate(notes) if n.word]
+    if not starts:
+        return None
+    cands = [i for i in starts if 3 <= len(notes) - i <= _MAX_ANSWER] or [starts[0]]
+    words = text.split()
+
+    def score(i: int) -> float:
+        first = notes[i].word.split()[0].strip(",.!?;:").lower()
+        sc = 0.1 * (len(notes) - i) - (1.0 if first in _LINKS else 0.0)
+        if i == 0 or notes[i].beat - (notes[i - 1].beat + notes[i - 1].length) >= step - 1e-6:
+            sc += 1.0
+        elif notes[i - 1].word and notes[i - 1].word.rstrip()[-1:] in ",;:!?.":
+            sc += 0.5
+        return sc
+
+    first = max(cands, key=lambda i: (score(i), -i))
+    seg = notes[first:]
+    while len(seg) > _MAX_ANSWER:  # a long melisma: drop held notes, then cut
+        held = [k for k in range(1, len(seg) - 1) if not seg[k].word]
+        if not held:
+            seg = seg[: _MAX_ANSWER - 1] + seg[-1:]
+            break
+        del seg[held[-1]]
+    sung = [(n.word or "", n.pitch) for n in seg]
+    # Words the line ends with that got no note of their own (sung quickly
+    # on the note before) still belong in the answer.
+    have = [w.lower() for w in " ".join(w for w, _ in sung if w).split()]
+    low = [w.lower() for w in words]
+    at = next((k for k in range(len(low) - len(have), -1, -1) if low[k : k + len(have)] == have), None)
+    if have and at is not None and at + len(have) < len(words):
+        last = max(j for j, (w, _) in enumerate(sung) if w)
+        sung[last] = (sung[last][0] + " " + " ".join(words[at + len(have) :]), sung[last][1])
+    return sung
+
+
+def _answer_rhythm(count: int, style: str) -> list[tuple[float, float]]:
+    """(beat, length) for ``count`` notes in the refrain's bars, from the
+    downbeat: one note a beat, the last held to the end; with more than four
+    notes the last is held from beat 3 and the later beats before it split in
+    a long-short (6/8) or two even (4/4) halves."""
+    total = _TAG_BARS.get(style, 2) * {"6/8": 2, "4/4": 4, "3/4": 3}.get(style, 2)
+    halves = (2 / 3, 1 / 3) if style == "6/8" else (0.5, 0.5)
+    if count <= 4:
+        return [(float(b), 1.0) for b in range(count - 1)] + [(float(count - 1), total - (count - 1.0))]
+    m = count - 1
+    out: list[tuple[float, float]] = []
+    split = set(range(3 - (m - 3), 3))  # the latest beats split first
+    for b in range(3):
+        if b in split:
+            out += [(float(b), halves[0]), (b + halves[0], halves[1])]
+        else:
+            out.append((float(b), 1.0))
+    return out + [(3.0, total - 3.0)]
+
+
+def tag_notes(answer: list[tuple[str, int]], style: str, tonic: int, scale: tuple[int, ...], phrase: int, at: float):
+    """The crew's refrain as notes: the answer's words and pitches in the
+    refrain's rhythm, ending on a note of the home chord."""
+    rhythm = _answer_rhythm(len(answer), style)
+    home_pcs = {tonic % 12, (tonic + scale[2]) % 12, (tonic + 7) % 12}
     out = []
-    for (beat, length, deg), word in zip(tune, sylls):
+    for k, ((beat, length), (word, pitch)) in enumerate(zip(rhythm, answer)):
+        if k == len(answer) - 1 and pitch % 12 not in home_pcs:
+            pitch = min((pitch + d for d in range(-4, 5) if (pitch + d) % 12 in home_pcs), key=lambda q: abs(q - pitch))
         out.append(
             ScoreNote(
-                beat=at + beat,
-                length=length,
-                pitch=home + scale[deg],
-                velocity=96,
-                phrase=phrase,
-                src_pitch=home + scale[deg],
-                word=word,
+                beat=at + beat, length=length, pitch=pitch, velocity=96, phrase=phrase, src_pitch=pitch, word=word
             )
         )
     return out
@@ -431,7 +470,8 @@ def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_m
     band changes chord even when the source song sat on one (I-IV-V, or
     i-VII and i-v in the minor modes), so a chord held longer than two
     changes in a row costs a little more each time. The crew's refrain is a
-    cadence: the dominant under "Roll, boys", home under "roll and go".
+    cadence: a chord that fits its first bar (the dominant or subdominant
+    when they fit), then home.
     """
     bpb = s.beats_per_bar
     cands = chord_set(s.mode, is_major)
@@ -450,8 +490,18 @@ def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_m
     prev, run = home[0], 0
     for first, n_bars, kind in blocks:
         if kind == "tag":
-            if dominant is not None and n_bars >= 2 and first < total_bars:
-                names[first] = dominant
+            if n_bars >= 2 and first < total_bars:
+                mel = per_bar[first]
+                tot = sum(mel) + 1e-9
+
+                def cadence(c):
+                    pcs = {(s.tonic + i) % 12 for i in c[1]}
+                    fit = sum(mel[pc] for pc in pcs) / tot
+                    clash = sum(mel[pc] for pc in range(12) if pc not in pcs) / tot
+                    bonus = 0.1 if c is dominant else 0.05 if c[0] in ("IV", "iv") else -0.1 if c is home else 0.0
+                    return fit - 0.5 * clash + bonus
+
+                names[first] = max(cands, key=cadence)
             prev, run = home[0], 1
             continue
         for b in range(first, min(total_bars, first + n_bars), step):
@@ -477,4 +527,4 @@ def _harmonize(s: Shanty, melody: list[ScoreNote], blocks, total_bars: int, is_m
     return [(float(bar * bpb), voice_chord(s.tonic, iv)) for bar, (_, iv) in enumerate(names)]
 
 
-__all__ = ["CREW_TAGS", "MODE_CHORDS", "shape", "tag_notes"]
+__all__ = ["MODE_CHORDS", "shape", "tag_notes"]

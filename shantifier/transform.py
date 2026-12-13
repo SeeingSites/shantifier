@@ -63,10 +63,20 @@ class TransformOptions:
     shanty_form: bool = True
 
 
-def resolve_mode(mode: str, is_major: bool) -> str:
-    if mode == "auto":
-        return "dorian" if is_major else "aeolian"
-    return mode
+def resolve_mode(mode: str, is_major: bool, notes: list[Note] | None = None, tonic: int = 0) -> str:
+    """The mode to sing in. ``auto`` keeps the song's own tune: a minor song
+    stays in natural minor (Aeolian, a common shanty mode); a major song goes
+    Mixolydian (the folk and shanty major, with a flat seventh) when its tune
+    hardly touches the seventh, so only the chords change, and otherwise keeps
+    its major scale, since flattening a seventh the tune leans on (or moving
+    to Dorian, which flattens the third too) changes the tune itself."""
+    if mode != "auto":
+        return mode
+    if not is_major:
+        return "aeolian"
+    total = sum(n.end - n.start for n in notes or []) or 1.0
+    seventh = sum(n.end - n.start for n in notes or [] if (n.pitch - tonic) % 12 == 11) / total
+    return "mixolydian" if seventh < 0.05 else "keep"
 
 
 def pitch_mapper(tonic: int, is_major: bool, mode: str):
@@ -183,7 +193,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     style = opts.style
     if style not in ("6/8", "4/4"):
         raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
-    mode = resolve_mode(opts.mode, analysis.is_major)
+    mode = resolve_mode(opts.mode, analysis.is_major, analysis.notes, analysis.tonic)
     pmap = pitch_mapper(analysis.tonic, analysis.is_major, mode)
     grid = BeatGrid(analysis.beat_times)
     meter = analysis.beats_per_bar

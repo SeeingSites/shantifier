@@ -26,7 +26,6 @@ from pathlib import Path
 
 import numpy as np
 
-from ..form import CREW_TAGS
 from ..util import log, write_audio
 from .base import VocalBackend, VocalContext
 from .diffsinger import (
@@ -502,7 +501,7 @@ class KokoroCrewBackend(VocalBackend):
         for k, seg in enumerate(segs):
             if seg.role != "response":
                 people = [lead]
-            elif seg.text in CREW_TAGS:
+            elif seg.refrain:
                 people = crew_for(crew_n, rng)  # the crew's answer
             else:
                 people = crew_for(crew_n, rng) + [lead]  # a chorus: everyone sings

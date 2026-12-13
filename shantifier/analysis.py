@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import librosa
@@ -165,6 +166,14 @@ def estimate_key(chroma_sum: np.ndarray) -> tuple[int, bool, float]:
     return best[1], best[2], float(best[0] - second[0])
 
 
+# pYIN's own voicing decision, gated by loudness, finds the sung notes; its
+# probability is low on rough, breathy or reverberant pop vocals (under 0.3
+# for most frames of a typical rock vocal), so a high bar here drops most of
+# the tune and leaves a line on one or two notes. A low bar only removes
+# frames pYIN itself was unsure of.
+VOICED_PROB = float(os.environ.get("SHANTIFIER_VOICED_PROB", "0.0"))
+
+
 def extract_melody(voc: np.ndarray) -> tuple[list[Note], float]:
     """Monophonic pitch tracking (pYIN) on the vocal stem, segmented into notes."""
     if np.abs(voc).max() < 1e-4:
@@ -180,7 +189,7 @@ def extract_melody(voc: np.ndarray) -> tuple[list[Note], float]:
     rms = librosa.feature.rms(y=voc, frame_length=2048, hop_length=HOP)[0]
     rms = np.pad(rms, (0, max(0, len(f0) - len(rms))))[: len(f0)]
     gate = rms > max(1e-4, 0.06 * np.percentile(rms, 95))
-    voiced = voiced & gate & (prob > 0.3)
+    voiced = voiced & gate & (prob > VOICED_PROB)
     midi = np.where(voiced, librosa.hz_to_midi(np.where(voiced, f0, 1.0)), np.nan)
     if np.count_nonzero(voiced) < 10:
         return [], 0.0

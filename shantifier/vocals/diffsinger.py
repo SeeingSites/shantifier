@@ -268,19 +268,24 @@ class Segment:
     notes: list[SungNote] = field(default_factory=list)
     spans: list[SyllableSpan] = field(default_factory=list)
     text: str = ""
+    refrain: bool = False  # the crew's short answer
 
 
 def plan_segments(shanty, bank: Voicebank, transpose: int) -> list[Segment]:
     spb = 60.0 / shanty.bpm
     roles = {p.index: p.role for p in shanty.phrases}
     texts = {p.index: p.text for p in shanty.phrases}
+    refrains = {p.index for p in shanty.phrases if getattr(p, "refrain", False)}
     has_lyrics = any(n.word for n in shanty.melody)
     segs: dict[int, Segment] = {}
     melody = sorted(shanty.melody, key=lambda n: n.beat)
     i = 0
     while i < len(melody):
         n = melody[i]
-        seg = segs.setdefault(n.phrase, Segment(role=roles.get(n.phrase, "call"), text=texts.get(n.phrase, "")))
+        seg = segs.setdefault(
+            n.phrase,
+            Segment(role=roles.get(n.phrase, "call"), text=texts.get(n.phrase, ""), refrain=n.phrase in refrains),
+        )
         # The run of notes that belong to this word: this note plus the held ("") notes after it.
         run = [n]
         j = i + 1

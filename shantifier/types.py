@@ -91,6 +91,7 @@ class Phrase:
     role: str  # "call" (shantyman) or "response" (crew)
     text: str = ""
     line: int | None = None  # index into the lyric lines, when known
+    refrain: bool = False  # the crew's short answer between the shantyman's calls
 
 
 @dataclass

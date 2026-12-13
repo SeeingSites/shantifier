@@ -184,23 +184,53 @@ def similar(a: str, b: str) -> float:
     return SequenceMatcher(None, normalise(a).split(), normalise(b).split()).ratio()
 
 
-# Crew answers in the spirit of work songs. These are generic calls ("haul
-# away", "heave ho"), not lines from any particular shanty.
-CREW_TAGS = ["Way, hey, haul away!", "Heave ho, and away!", "Haul, boys, haul!", "Ho, and away we go!"]
+def hook_index(texts: list[str]) -> int:
+    """Index of the song's hook: the line it repeats most (the first time it
+    is sung). With no repeated line, the last line, as the line a song most
+    often ends its verse on."""
+    if not texts:
+        return -1
+    counts = [sum(similar(t, o) >= 0.75 for o in texts) if t.strip() else 0 for t in texts]
+    top = max(counts)
+    if top >= 2:
+        return counts.index(top)
+    for i in range(len(texts) - 1, -1, -1):
+        if texts[i].strip():
+            return i
+    return -1
+
+
+def answer_words(text: str, min_syl: int = 4, max_syl: int = 7) -> str:
+    """The end of a lyric line, short enough for the crew to answer with:
+    whole words from the end, four to seven syllables (fewer if the line is
+    shorter)."""
+    from .transform import count_syllables  # transform imports this module
+
+    words = text.split()
+    out: list[str] = []
+    syl = 0
+    for w in reversed(words):
+        c = max(1, count_syllables(w))
+        if out and (syl >= min_syl or syl + c > max_syl):
+            break
+        out.insert(0, w)
+        syl += c
+    return " ".join(out).strip(" ,;:-")
 
 
 def shanty_lyric_sheet(lines: list[LyricLine], roles: list[str], title: str = "") -> str:
     """Rework the lyrics as call (SHANTYMAN) and response (CREW).
 
     Lines the song repeats - its chorus/hook - go to the crew. Verse lines go
-    to the shantyman, and each verse pair gets a short crew answer so the
-    song keeps its call-and-response swing.
+    to the shantyman, and each verse pair gets a short crew answer, the end
+    of the song's own hook, so the song keeps its call-and-response swing.
     """
     out = []
     if title:
         out.append(title.upper())
         out.append("")
-    tag_i = 0
+    hook = hook_index([ln.text for ln in lines])
+    answer = answer_words(lines[hook].text) if hook >= 0 else ""
     calls_since_answer = 0
     for i, (line, role) in enumerate(zip(lines, roles)):
         next_role = roles[i + 1] if i + 1 < len(roles) else None
@@ -210,9 +240,8 @@ def shanty_lyric_sheet(lines: list[LyricLine], roles: list[str], title: str = ""
         else:
             out.append(f"SHANTYMAN: {line.text}")
             calls_since_answer += 1
-            if calls_since_answer == 2 and next_role != "response":
-                out.append(f"CREW:      {CREW_TAGS[tag_i % len(CREW_TAGS)]}")
-                tag_i += 1
+            if answer and calls_since_answer == 2 and next_role != "response":
+                out.append(f"CREW:      {answer}")
                 calls_since_answer = 0
     return "\n".join(out) + "\n"
 

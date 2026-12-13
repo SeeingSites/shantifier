@@ -105,12 +105,16 @@ def run_pipeline(opts: PipelineOptions) -> Path:
 
     # 3. Analysis
     an_path = work / "analysis.json"
-    if not force and an_path.exists():
+    # Bumped when the analysis itself changes (v2: the melody tracker hears the
+    # whole vocal line), so an old work folder doesn't keep a stale melody.
+    an_key, akey = work / "analysis.key", "analysis-v2"
+    if not force and an_path.exists() and not _stage_changed(an_key, akey):
         log("Using cached analysis")
         analysis = Analysis.from_json(json.loads(an_path.read_text()))
     else:
         analysis = analysis_mod.analyse(stems["vocals"], stems["accompaniment"])
         an_path.write_text(json.dumps(analysis.to_json()))
+        an_key.write_text(akey)
 
     # 4. Lyrics
     lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)

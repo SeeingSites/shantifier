@@ -199,7 +199,8 @@ def test_form_splits_long_calls_and_uses_one_refrain():
     s = shape(plan, is_major=False)
     roles = [(p.role, p.text) for p in s.phrases]
     assert [r for r, _ in roles] == ["call", "response", "call", "response", "call", "response"]
-    assert {t for r, t in roles if r == "response"} == {"Roll, boys, roll and go!"}
+    # Nothing repeats, so the hook is the last line, and its end is the answer.
+    assert {t for r, t in roles if r == "response"} == {"short line here"}
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
     # No two phrases overlap, and every word is still sung once.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
@@ -227,7 +228,7 @@ def test_form_answer_is_one_bar_in_four_four():
     plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
     s = shape(plan, is_major=False)
     tag = s.phrases[1]
-    assert tag.text == "Roll, boys, roll and go!" and tag.end_beat - tag.start_beat == 4
+    assert tag.refrain and tag.text == "a short line" and tag.end_beat - tag.start_beat == 4
 
 
 def test_form_starts_after_the_intro_even_when_the_song_sings_late():
@@ -305,7 +306,72 @@ def test_form_chords_keep_moving_and_the_refrain_cadences():
     assert best < 6  # never more than three changes' worth on one chord
     tag = next(p for p in s.phrases if p.role == "response")
     first = int(round(tag.start_beat / bpb))
-    assert roots[first] == (s.tonic + 7) % 12 and roots[first + 1] == s.tonic % 12
+    # The refrain ends on the home chord, from a chord that fits its first bar.
+    assert roots[first + 1] == s.tonic % 12
+    chord = dict((int(round(b / bpb)), c) for b, c in s.chords)[first]
+    first_note = min((n for n in s.melody if n.phrase == tag.index), key=lambda n: n.beat)
+    assert first_note.pitch % 12 in {p % 12 for p in chord}
+
+
+def test_form_crew_answers_with_the_end_of_the_songs_own_hook():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    hook_words = "we will sail away tonight".split()
+    hook = [(k * 2 * third, 2 * third, w) for k, w in enumerate(hook_words)]
+    verse = [(k * 2 * third, 2 * third, w) for k, w in enumerate("the wind is cold".split())]
+    verse2 = [(k * 2 * third, 2 * third, w) for k, w in enumerate("the sea is wide".split())]
+    plan = _form_plan(
+        [
+            ("call", "the wind is cold", verse),
+            ("response", "we will sail away tonight", hook),
+            ("call", "the sea is wide", verse2),
+            ("response", "we will sail away tonight", hook),
+        ]
+    )
+    hook_pitches = [60, 62, 64, 65, 67]
+    for n in plan.melody:
+        if n.phrase in (1, 3):
+            n.pitch = hook_pitches[hook_words.index(n.word)]
+    s = shape(plan, is_major=True)
+    refrains = [p for p in s.phrases if p.refrain]
+    # The hook is short and starts after a rest: the crew sings all of it.
+    assert refrains and {p.text for p in refrains} == {"we will sail away tonight"}
+    sung = [n for n in s.melody if n.phrase == refrains[0].index]
+    assert [n.word for n in sung] == hook_words
+    # The hook's own notes, the last one on a note of the home chord.
+    assert [n.pitch for n in sung][:4] == [60, 62, 64, 65]
+    assert sung[-1].pitch % 12 in {(s.tonic + d) % 12 for d in (0, 4, 7, 3)}
+
+
+def test_form_keeps_the_songs_own_tune():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    words = "oh the river runs so long and wide".split()
+    pitches = [64, 64, 64, 64, 67, 65, 64, 62]
+    notes = [(k * 2 * third, 2 * third, w) for k, w in enumerate(words)]
+    plan = _form_plan([("call", " ".join(words), notes)])
+    for n, p in zip(plan.melody, pitches):
+        n.pitch = p
+    s = shape(plan, is_major=True)
+    line = [n.pitch for n in s.melody if n.phrase == 0]
+    assert line == pitches  # a run of one note is the song's, and stays
+
+
+def test_lyric_sheet_answers_with_the_songs_hook():
+    from shantifier.lyrics import answer_words, hook_index, shanty_lyric_sheet
+    from shantifier.types import LyricLine
+
+    texts = ["the wind is cold", "the sea is wide", "we will sail away tonight", "the stars are out",
+             "the moon is high", "we will sail away tonight"]
+    assert hook_index(texts) == 2
+    assert answer_words("we will sail away tonight") == "away tonight"  # four syllables
+    lines = [LyricLine(t, k, k + 1) for k, t in enumerate(texts)]
+    roles = ["call", "call", "response", "call", "call", "response"]
+    sheet = shanty_lyric_sheet(lines[:2] + lines[3:5], ["call"] * 4)
+    assert "Roll" not in sheet and "Heave" not in sheet
+    assert shanty_lyric_sheet(lines, roles).count("CREW:") == 2
 
 
 def test_claps_can_render_to_their_own_file(tmp_path):

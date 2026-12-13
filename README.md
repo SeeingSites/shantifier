@@ -47,15 +47,20 @@ voice.
 
 How the song is changed, and what is kept:
 
-- **Melody kept.** The vocal line's pitches and contour, and its hook, are
-  kept. With word-timed lyrics (what Whisper gives), every sung syllable gets
-  its own note, so fast lines aren't crammed onto a few long notes.
+- **Melody kept.** The song's own lyrics and tune are what the shanty sings:
+  the vocal line's pitches and contour, and its hook, are kept. With
+  word-timed lyrics (what Whisper gives), every sung syllable gets its own
+  note, so fast lines aren't crammed onto a few long notes. The pitch
+  tracker trusts pYIN's own voicing (gated by loudness) rather than its
+  confidence score, which is low on rough or breathy pop vocals and used to
+  drop most of the singing.
 - **Rhythm feel.** Each beat of the original becomes one dotted-quarter beat of
   a swinging 6/8, so straight eighths turn into long-short pairs. `--style 4/4`
   keeps it straight with a stomp-clap groove instead.
-- **Harmony.** Major songs move to the parallel Dorian mode (the major third
-  and seventh drop a semitone), which gives the modal, salt-water sound. Minor
-  songs stay in natural minor. When the key finder can't tell a major key from
+- **Harmony.** The mode keeps the tune: minor songs stay in natural minor
+  (Aeolian); a major song goes Mixolydian (the folk and shanty major, with a
+  flat seventh) when its tune hardly touches the seventh, so only the chords
+  take the modal colour, and otherwise keeps its major scale. When the key finder can't tell a major key from
   its relative minor, the tune decides: the note its phrases come to rest on
   is home, as long as that key also fits the notes the tune and band use.
   `--mode` picks Dorian, Aeolian, Mixolydian or keeps the original.
@@ -66,17 +71,20 @@ How the song is changed, and what is kept:
   the song had them: each line starts on a bar line, lines take two or four
   bars, no word is held longer than a bar, and rushed words get at least an
   eighth note per syllable. Words a pop singer sings an eighth early and holds
-  across the beat are moved onto the beat. A line the song only chants (rap, or a
-  pop line on one or two notes) gets a shanty tune with the same rhythm and
-  words: up to the fifth and back down; other lines keep their tune, with
-  long runs on one note broken up. Lines the song repeats (its chorus or hook) go to
+  across the beat are moved onto the beat. Every line keeps its own tune; only
+  a line spoken on a single note gets one (same rhythm and words, up to the
+  fifth and back down). Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time, with the whole
   company (shantyman and crew) on them. A shantyman line longer than four bars
   is split into two short calls. After each call (unless the chorus comes
   next, or the call is short and so is the next one: two short calls share
-  an answer) the crew answers with the same short refrain, "Roll, boys, roll and go!"
-  (two bars of 6/8, one of 4/4) over a dominant-to-home cadence, and the song
-  ends on one.
+  an answer) the crew answers with the same short refrain, taken from the
+  song: the end of its hook (the line it repeats most, or its last line),
+  three to seven notes starting at a natural break, sung to the hook's own
+  notes (two bars of 6/8, one of 4/4) and ending on the home chord. So a song
+  whose hook is "why do you always take and never give" gets the crew
+  answering "always take and never give" after each call, and the song ends
+  on it.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
@@ -365,7 +373,7 @@ shantifier/
   analysis.py          beats, bar lines, key, melody notes
   lyrics.py            Whisper, lyric files, call-and-response sheet
   transform.py         the shanty plan: swing, mode, chords, phrase roles
-  form.py              shanty form: lines on bar lines, short calls, the same crew refrain each time
+  form.py              shanty form: lines on bar lines, short calls, the crew answering with the song's hook
   arrange.py           the new band, as General MIDI, plus the stamp and clap pattern
   percussion.py        synthesised bodhran and crew stamping and clapping
   render.py            FluidSynth render and the mix (room, compressor)
