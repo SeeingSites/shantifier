@@ -246,6 +246,9 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
     by_height = sorted(spec.lead, key=lambda p: -LEAD_CENTRE.get(p, 74))
     median = float(np.median([n.pitch for n in shanty.melody])) if shanty.melody else 60.0
     lead_prog = by_height[int(np.clip((70 - median) // 5, 0, len(by_height) - 1))]
+    if lead_prog == chords_prog and len(by_height) > 1:  # the fiddle holds the chords: another lead
+        others = [p for p in by_height if p != chords_prog]
+        lead_prog = others[int(np.clip((70 - median) // 5, 0, len(others) - 1))]
     bass_prog = bands.pick(spec.bass, key, 4)
     if kind == "stomp":
         # The pub shanty's one colour on the crew lines: a quiet accordion
@@ -254,7 +257,9 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         rhythm_prog = bands.BANJO if colour == "banjo" else 0
         chords_prog = bands.VIOLIN if colour == "fiddle" else bands.ACCORDION
     rhythm = player(rhythm_prog) if rhythm_prog else None
-    chords_name = NAMES[chords_prog] + (" (drone)" if kind == "stomp" and chords_prog == bands.VIOLIN else "")
+    chords_name = NAMES[chords_prog] + (
+        (" (drone)" if kind == "stomp" else " (double stops)") if chords_prog == bands.VIOLIN else ""
+    )
     chords = player(chords_prog, chords_name)
     lead = player(lead_prog)
     bass = player(bass_prog)
@@ -301,6 +306,12 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         if b - a >= 4 and a > first_response_bar:
             breakdown = {a, a + 1}
             break
+    else:
+        # No long chorus late in the song: the band drops out under the
+        # crew's last answer instead, and comes back for the ending.
+        if len(runs) > 1 and runs[-1][0] > first_response_bar:
+            a = runs[-1][0]
+            breakdown = {a, a + 1}
     chord_at = {int(round(b / bpb)): v for b, v in shanty.chords}
     home = shanty.chords[0][1] if shanty.chords else [36 + shanty.tonic, 48 + shanty.tonic, 52 + shanty.tonic]
     intro_bars = sum(1 for s in sections if s == "intro")
@@ -452,6 +463,10 @@ def _fifth(root: int) -> int:
 
 
 def _held(c: _Bar, b0: float, voicing: list[int], v: float, low: int = 53) -> None:
+    if c.chords.program == bands.VIOLIN:  # a fiddle holds a double stop, not a squeezebox chord
+        for p in chord_tones(voicing, max(low, 55), 3)[1:]:
+            c.note(c.chords, v - 6, p, b0, b0 + c.bpb)
+        return
     for p in chord_tones(voicing, low, 4)[1:]:
         c.note(c.chords, v, p, b0, b0 + c.bpb)
 
@@ -474,18 +489,22 @@ def _jig(c: _Bar, b0, voicing, full, playing, crew_in, crew):
     if not playing:
         return
     shape = _strum_shape(c, voicing)
-    rolls = bands.pick((False, True), c.key, 6)  # some jigs are picked in rolls rather than strummed
-    tones = chord_tones(voicing, 55 if c.rhythm.program == bands.BANJO else 52, 6)
+    rolls = c.rhythm.program == bands.BANJO  # the banjo picks rolls; the guitar strums
+    tones = chord_tones(voicing, 55 if rolls else 52, 6)
     for b in range(c.bpb):
         beat = b0 + b
-        if rolls:
+        if rolls and full:
             # A forward roll, one string per eighth: root-fifth-octave, then up and back.
             for k, idx in enumerate(((0, 2, 3), (4, 3, 5))[b % 2]):
                 s = beat + k * c.eighth
-                c.note(c.rhythm, (80 if k == 0 else 66) - (0 if full else 10), tones[idx], s, s + 1.5 * c.eighth)
-        else:
-            c.strum(c.rhythm, 84 if full else 68, shape, beat, 2 * c.eighth, down=True)
-            c.strum(c.rhythm, 66 if full else 54, shape, beat + 2 * c.eighth, c.eighth, down=False)
+                c.note(c.rhythm, 80 if k == 0 else 66, tones[idx], s, s + 1.5 * c.eighth)
+        elif rolls:  # under the shantyman: one low string per beat
+            c.note(c.rhythm, 66, tones[0 if b % 2 == 0 else 2], beat, beat + 2.5 * c.eighth)
+        elif full:
+            c.strum(c.rhythm, 84, shape, beat, 2 * c.eighth, down=True)
+            c.strum(c.rhythm, 66, shape, beat + 2 * c.eighth, c.eighth, down=False)
+        else:  # under the shantyman: one soft downstroke per beat
+            c.strum(c.rhythm, 62, shape[:3], beat, 2.5 * c.eighth, down=True)
         c.note(c.bass, 92 if full else 76, root if b % 2 == 0 else _fifth(root), beat, beat + 2.4 * c.eighth)
         c.hit(beat, "bodhran", (1.0 if b == 0 else 0.85) * (1 if full else 0.8), 1)
         c.hit(beat + c.eighth, "tip", 0.5 if full else 0.38, 1)
@@ -575,6 +594,9 @@ def _stomp(c: _Bar, b0, voicing, full, playing, crew_in, crew):
     for b in range(0, c.bpb, 2 * step if c.bpb == 4 else c.bpb):
         c.note(c.bass, 96 if b == 0 else 86, root, b0 + b, b0 + b + 0.9 * step)
     if not full:
+        # Under the shantyman: a soft bodhran keeps the stamps company.
+        for b in range(c.bpb):
+            c.hit(b0 + b + 0.5, "tip", 0.35, 1)
         return
     if c.chords.program == bands.VIOLIN:
         for p in (root + 12, root + 19):
@@ -612,9 +634,12 @@ def _halyard(c: _Bar, b0, voicing, full, playing, crew_in, crew):
         c.note(c.cello, 66, fifth, b0, b0 + c.bpb)
         c.note(c.cello, 62, fifth - 7, b0, b0 + c.bpb)
     else:
-        # Under the shantyman: the drum marks the pull, softly.
+        # Under the shantyman: the drum marks the pull, softly, and the
+        # cello holds the chord's fifth low and quiet, so it isn't a bass alone.
         c.hit(b0, "bodhran", 0.65, 1)
         c.hit(b0 + clap_at, "tip", 0.45, 1)
+        c.hit(b0 + clap_at + 1, "tip", 0.3, 1)
+        c.note(c.cello, 50, root + 7 if root + 7 >= 36 else root + 19, b0, b0 + c.bpb)
 
 
 def _waltz(c: _Bar, b0, voicing, full, playing, crew_in, crew):

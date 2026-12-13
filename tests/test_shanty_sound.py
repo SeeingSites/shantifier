@@ -87,16 +87,21 @@ def test_jig_band_strums_the_lilt():
     assert min(stomps) == 0.0
     assert claps and all(abs((t / spb) % 2 - 1) < 1e-6 for t in claps)
     # With singers, the lead stays off the shantyman's notes (it only answers after the line).
-    lead = next(i for i in arr.midi.instruments if i.program in (40, 73, 78))
+    lead = next(i for i in arr.midi.instruments if i.program in (40, 73, 78) and "(" not in i.name)
     assert not [n for n in lead.notes if 4 * spb <= n.start < 8 * spb - 0.6]
-    # Guitar or banjo: a downstroke on each beat (low string first), an upstroke on its last eighth.
+    # With the crew, the guitar strums down on each beat (low string first)
+    # and up on its last eighth; a banjo picks a roll, a string every eighth.
+    # Under the shantyman either plays once a beat, out of the voice's way.
     strings = next(i for i in arr.midi.instruments if i.program in (25, 105))
-    onsets = sorted({round((n.start / spb) * 3) for n in strings.notes if 4 * spb <= n.start < 12 * spb})
-    assert {o % 3 for o in onsets} == {0, 2}
+    crew_on = {round((n.start / spb) * 3) % 3 for n in strings.notes if 8 * spb - 0.1 <= n.start < 12 * spb - 0.1}
+    calls_on = {round((n.start / spb) * 3) % 3 for n in strings.notes if 4 * spb - 0.1 <= n.start < 8 * spb - 0.1}
+    assert crew_on == ({0, 2} if strings.program == 25 else {0, 1, 2})
+    assert calls_on == {0}
     beat = [n for n in strings.notes if abs(n.start - 8 * spb) < 0.1]
     assert sorted(beat, key=lambda n: n.start)[0].pitch == min(n.pitch for n in beat)
-    # The accordion holds the chord with the crew (no oom-pah stabs), and is out under the shantyman.
-    acc = next(i for i in arr.midi.instruments if i.program in (21, 23))
+    # The accordion (or the fiddle's double stop) holds the chord with the
+    # crew (no oom-pah stabs), and is out under the shantyman.
+    acc = next(i for i in arr.midi.instruments if i.program in (21, 23) or i.name == "Fiddle (double stops)")
     assert all(n.end - n.start > 1.5 * spb for n in acc.notes)
     assert not [n for n in acc.notes if 4 * spb <= n.start + SQUEEZE_LEAD < 8 * spb]
     # Under the shantyman the bodhran keeps the DUM-da-da going.

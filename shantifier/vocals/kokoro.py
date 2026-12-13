@@ -361,9 +361,9 @@ class KokoroSinger:
             want_coda.append(c)
         # The consonants before a note are sung at the end of the note before
         # it; on short notes they used to eat most of it, and the pitch went
-        # with them. They take at most 30% of that note (squeezed, not dropped).
+        # with them. They take at most half of that note (squeezed, not dropped).
         for s in range(1, len(spans)):
-            room = 0.3 * max(0.0, spans[s - 1].end - spans[s - 1].start)
+            room = 0.5 * max(0.0, spans[s - 1].end - spans[s - 1].start)
             need = sum(want_on[s])
             if need > room and need > 0:
                 want_on[s] = [x * max(room, 0.03 * len(want_on[s])) / need for x in want_on[s]]
@@ -400,7 +400,7 @@ class KokoroSinger:
                 region_end = sp.end
             region_end = max(region_end, t + 0.08)
             c = want_coda[s]
-            coda_len = min(sum(c), 0.25 * (region_end - t))
+            coda_len = min(sum(c), 0.45 * (region_end - t))
             v_len = region_end - coda_len - t
             parts = np.array([1.0 if kind == "vowel" else 0.2 if kind == "glide" else 0.15 for _, kind in g["nuc"]])
             parts = parts / parts.sum()
@@ -483,10 +483,10 @@ def crew_for(n: int, rng: np.random.Generator, harmony: bool = True) -> list[Sin
                 harmony=harm,
                 octave=-12 if low else 0,
                 detune_cents=float(rng.uniform(-10, 10)),
-                # Men singing together come in a little apart (20 to 60 ms),
-                # which is what makes a crew sound like several people.
-                delay=float(rng.uniform(0.02, 0.06)),
-                gain=float(rng.uniform(0.8, 1.0)) * (10 ** (-4 / 20) if harm else 1.0),
+                # Men singing together come in a little apart (10 to 35 ms;
+                # more and the consonants blur).
+                delay=float(rng.uniform(0.01, 0.035)),
+                gain=float(rng.uniform(0.8, 1.0)) * (10 ** (-4 / 20) if harm else 10 ** (-6 / 20) if low else 1.0),
                 pan=float(np.clip((k - (n - 1) / 2) / max(1, n / 2), -0.9, 0.9)),
                 seed=int(rng.integers(1 << 30)),
                 grit=0.25,
@@ -638,14 +638,17 @@ def repitch(audio: np.ndarray, f0: np.ndarray, sung: np.ndarray, sr: int, period
     period = 5.0
     a_f0, t = pw.dio(x, sr, frame_period=period, f0_floor=50.0, f0_ceil=600.0)
     a_f0 = pw.stonemask(x, a_f0, t, sr)
-    sp = pw.cheaptrick(x, a_f0, t, sr)
-    ap = pw.d4c(x, a_f0, t, sr)
     # The planned curve and the vowel marks, at WORLD's frame times.
     pos = np.clip(t * sr / len(x) * len(f0), 0, len(f0) - 1).astype(int)
     want = f0[pos]
-    vowel = sung[pos]
-    use = (want > 0) & (vowel | (a_f0 > 0))
-    out_f0 = np.where(use, want, a_f0)
+    vowel = sung[pos] & (want > 0)
+    # Where the tracker lost the pitch inside a vowel, analyse the envelope
+    # at the planned pitch: with none, the old harmonics stay in it and
+    # fight the new pitch.
+    a_f0 = np.where(vowel & (a_f0 <= 0), want, a_f0)
+    sp = pw.cheaptrick(x, a_f0, t, sr)
+    ap = pw.d4c(x, a_f0, t, sr)
+    out_f0 = np.where(vowel, want, a_f0)
     # Through a vowel the voice stays voiced: less noise in the harmonics.
     ap = ap.copy()
     ap[vowel] = np.minimum(ap[vowel], 0.25 + 0.5 * ap[vowel] ** 2)
@@ -654,10 +657,19 @@ def repitch(audio: np.ndarray, f0: np.ndarray, sung: np.ndarray, sr: int, period
         y = np.pad(y, (0, len(x) - len(y)))
     if period_doubling > 0:
         y = _period_doubling(y, out_f0, vowel, period, sr, period_doubling)
-    # Same loudness as the model gave.
-    r0 = np.sqrt(np.mean(x**2)) + 1e-12
-    r1 = np.sqrt(np.mean(y**2)) + 1e-12
-    return (y * (r0 / r1)).astype(np.float32)
+    # Only the vowels come from WORLD: consonants keep Kokoro's own sound
+    # (resynthesised, they lose their edge and the words get harder to
+    # hear). 20 ms crossfades at each join; each vowel at the model's level.
+    from scipy.ndimage import uniform_filter1d
+
+    hop = period / 1000 * sr
+    m = vowel[np.clip((np.arange(len(x)) / hop).astype(int), 0, len(vowel) - 1)].astype(np.float64)
+    m = uniform_filter1d(m, max(1, int(0.02 * sr)))
+    win = max(1, int(0.03 * sr))
+    e0 = np.sqrt(np.maximum(uniform_filter1d(x**2, win), 0.0)) + 1e-9
+    e1 = np.sqrt(np.maximum(uniform_filter1d(y**2, win), 0.0)) + 1e-9
+    y = y * np.clip(e0 / e1, 0.25, 4.0)
+    return (x * (1 - m) + y * m).astype(np.float32)
 
 
 def _period_doubling(y: np.ndarray, f0: np.ndarray, vowel: np.ndarray, period: float, sr: int, amount: float) -> np.ndarray:

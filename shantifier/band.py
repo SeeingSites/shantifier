@@ -57,11 +57,11 @@ class Band:
 
 BANDS = {
     "stomp": Band("stomp", "4/4", 160, (BANJO, STEEL_GUITAR, 0), (ACCORDION, VIOLIN), (VIOLIN, HARMONICA), (ACOUSTIC_BASS, CONTRABASS), "a stamping pub shanty: voices, stamps, claps and a deep bass"),
-    "capstan": Band("capstan", "4/4", 128, (BANJO, STEEL_GUITAR), (BANDONEON, ACCORDION), (VIOLIN, HARMONICA, WHISTLE), (ACOUSTIC_BASS,), "a capstan march: strummed banjo or guitar, concertina, bass and bodhran"),
-    "halyard": Band("halyard", "4/4", 160, (0,), (BANDONEON, ACCORDION), (CELLO, WHISTLE, VIOLIN, HARMONICA), (CONTRABASS,), "a slow halyard pull: bowed bass and cello, the crew heaving on the beat"),
-    "jig": Band("jig", "6/8", 118, (STEEL_GUITAR, BANJO), (ACCORDION, BANDONEON), (VIOLIN, WHISTLE, FLUTE), (ACOUSTIC_BASS,), "a forecastle jig: guitar, fiddle, accordion and bodhran in 6/8"),
-    "forebitter": Band("forebitter", "6/8", 108, (NYLON_GUITAR, HARP), (ACCORDION, BANDONEON), (WHISTLE, VIOLIN, FLUTE), (ACOUSTIC_BASS,), "a minor 6/8 sea ballad: fingerpicked guitar or harp, cello, tin whistle"),
-    "waltz": Band("waltz", "3/4", 150, (HARP, NYLON_GUITAR), (ACCORDION, BANDONEON), (VIOLIN, WHISTLE), (ACOUSTIC_BASS,), "a sea waltz: harp or guitar arpeggios, concertina and bass"),
+    "capstan": Band("capstan", "4/4", 128, (BANJO, STEEL_GUITAR), (BANDONEON, VIOLIN), (VIOLIN, HARMONICA, WHISTLE), (ACOUSTIC_BASS,), "a capstan march: strummed banjo or guitar, concertina, bass and bodhran"),
+    "halyard": Band("halyard", "4/4", 160, (0,), (BANDONEON, VIOLIN), (CELLO, WHISTLE, VIOLIN, HARMONICA), (CONTRABASS,), "a slow halyard pull: bowed bass and cello, the crew heaving on the beat"),
+    "jig": Band("jig", "6/8", 132, (STEEL_GUITAR, BANJO), (ACCORDION, VIOLIN), (VIOLIN, WHISTLE, FLUTE), (ACOUSTIC_BASS,), "a forecastle jig: guitar, fiddle, accordion and bodhran in 6/8"),
+    "forebitter": Band("forebitter", "6/8", 108, (NYLON_GUITAR, HARP), (ACCORDION, VIOLIN), (WHISTLE, VIOLIN, FLUTE), (ACOUSTIC_BASS,), "a minor 6/8 sea ballad: fingerpicked guitar or harp, cello, tin whistle"),
+    "waltz": Band("waltz", "3/4", 150, (HARP, NYLON_GUITAR), (ACCORDION, VIOLIN), (VIOLIN, WHISTLE), (ACOUSTIC_BASS,), "a sea waltz: harp or guitar arpeggios, concertina and bass"),
 }
 
 
