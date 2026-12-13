@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")
     g.add_argument("--crew-size", type=int, help="voices singing the crew lines (default: 6 for kokoro, 4 for diffsinger)")
     g.add_argument(
-        "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 52 for kokoro, 55 for diffsinger)"
+        "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 54 for kokoro, 55 for diffsinger)"
     )
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")

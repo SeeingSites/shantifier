@@ -55,6 +55,13 @@ TAMBOURINE = 54
 # and peaks ~58 ms in, so its off-beat chords were heard late and the 6/8
 # lilt blurred into 2/4; its notes start this much early to land on time.
 SQUEEZE_LEAD = 0.055
+# A chord struck again right after itself (the second off-eighth of a 6/8
+# beat) speaks later still, the reed not yet at rest: give it more lead.
+RESTRIKE_LEAD = 0.035
+
+
+def _restrike(o: int, sub: int) -> float:
+    return RESTRIKE_LEAD if sub == 3 and o == 2 else 0.0
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -161,10 +168,10 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         j = rng.randint(-6, 6) if opts.humanize else 0
         return int(np.clip(v + j, 1, 127))
 
-    def note(inst, v, p, b0, b1):
+    def note(inst, v, p, b0, b1, early=0.0):
         s = t(b0)
         if inst in slow:  # the reed takes ~55 ms to speak: start it early so it sounds on the beat
-            s = max(0.0, s - SQUEEZE_LEAD)
+            s = max(0.0, s - SQUEEZE_LEAD - early)
         inst.notes.append(pretty_midi.Note(vel(v), int(p), s, max(s + 0.05, b1 * spb - 0.012)))
 
     def drum(p, v, beat, length=0.1):
@@ -319,7 +326,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                 for o in offs:
                     s = beat + o * eighth
                     for p in upper:
-                        note(squeeze, 74 if o < 2 else 64, p, s, s + eighth * 0.7)
+                        note(squeeze, 74 if o < 2 else 68, p, s, s + eighth * (0.45 if _restrike(o + 1, sub) else 0.7), early=_restrike(o, sub))
                 # Bodhran: DUM-da-da (6/8) or DUM-da (4/4) on every beat.
                 hit(beat, "bodhran", 1.0 if down else 0.85, 1)
                 for o in range(1, sub):
@@ -342,7 +349,7 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
                 for o in offs:
                     s = beat + o * eighth
                     for p in upper:
-                        note(squeeze, 66 if o < 2 else 56, p, s, s + eighth * 0.6)
+                        note(squeeze, 66 if o < 2 else 60, p, s, s + eighth * (0.45 if _restrike(o + 1, sub) else 0.6), early=_restrike(o, sub))
                 hit(beat, "bodhran", 0.85 if down else 0.7, 1)
                 for o in range(1, sub):
                     hit(beat + o * eighth, "tip", 0.42 + 0.18 * (o == sub - 1), 1)

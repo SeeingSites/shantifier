@@ -193,7 +193,8 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # bars or more, or the last line; never just before the chorus comes
         # in, and never while the sentence runs on into the next line.
         long_line = cursor - block >= unit
-        go_on = nxt is not None and calls < 6 and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+        # ...but the shantyman isn't left alone for more than eight bars (a shanty crew breaks into a long sentence).
+        go_on = nxt is not None and calls < 6 and cursor - block < 2 * unit and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
         if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None)):
             if nxt == "response" or not tags:
                 cursor = block + even(cursor - block)
@@ -253,9 +254,14 @@ _LINKS = set(
 
 
 # Words a line starts with when it finishes the line before ("out of this
-# habit | of falling"); not "and" or "but", which start a new clause.
+# habit | of falling", "you weren't there | cause I..."); not "and" or "but",
+# which start a new clause.
+# A singer who leaves less than this between two lines is still in one sentence.
+RUN_ON_GAP = 0.3
+
 _RUNS_ON = set(
     "of to for with from in on at by into onto than that which who whom whose is are was were be been "
+    "cause 'cause because cuz "
     "will would can could should must gonna gotta wanna".split()
 )
 
@@ -273,7 +279,7 @@ def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bo
     """The next lyric line carries on this one's sentence: this line has no
     closing punctuation and the next begins with a linking word or is a
     short object ("all your lies"), this one ends on a word no sentence ends on, or the
-    singer ran straight on into it (under an eighth of a second between)."""
+    singer ran on into it with hardly a breath (under 0.3 s between)."""
     last = next((n.word for n in reversed(line) if n.word), "").rstrip()
     if last[-1:] in ".!?;:":
         return False
@@ -285,7 +291,7 @@ def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bo
         return True
     ends = [n.src_end for n in line if n.src_end > 0]
     starts = [n.src_start for n in nxt if n.src_start > 0]
-    return bool(ends and starts) and 0 <= min(starts) - max(ends) < 0.12
+    return bool(ends and starts) and 0 <= min(starts) - max(ends) < RUN_ON_GAP
 
 
 def _split_call(p: Phrase, notes: list[ScoreNote], bpb: int, step: float) -> list[tuple[Phrase, list[ScoreNote]]]:
@@ -479,6 +485,8 @@ def _answer(notes: list[ScoreNote], text: str, step: float) -> list[tuple[str, i
     if not starts:
         return None
     words = text.split()
+    if sum(1 for n in notes if n.word) < 3:
+        return None  # "oh" is no answer: the crew answers a line with more in it
 
     def breath(i: int) -> bool:
         """A phrase can start here: the line's start, after a rest, or after a comma."""

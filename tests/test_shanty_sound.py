@@ -505,3 +505,46 @@ def test_crew_answer_sings_every_word_of_a_long_phrase():
     notes = tag_notes(answer, "6/8", 2, (0, 2, 3, 5, 7, 9, 10), 0, 4.0, 1 / 3)
     sung = " ".join(n.word for n in sorted(notes, key=lambda n: n.beat) if n.word)
     assert sung == " ".join(words)
+
+
+def test_held_vowel_keeps_its_level():
+    from shantifier.vocals.kokoro import SR, hold_level
+
+    t = np.arange(int(2 * SR)) / SR
+    fading = (np.sin(2 * np.pi * 200 * t) * np.linspace(1, 0.2, len(t))).astype(np.float32)
+    sung = np.zeros(400, bool)
+    sung[40:360] = True  # one long vowel
+    out = hold_level(fading, sung)
+
+    def db(x, at):
+        seg = x[int(at * SR) : int((at + 0.1) * SR)]
+        return 20 * np.log10(np.sqrt(np.mean(seg**2)))
+
+    assert db(fading, 1.6) - db(fading, 0.3) < -6
+    assert abs(db(out, 1.6) - db(out, 0.3)) < 1.0
+
+
+def test_crew_doesnt_answer_with_a_single_sound():
+    from shantifier.form import _answer
+
+    oh = [ScoreNote(beat=0, length=2, pitch=62, velocity=90, phrase=0, word="oh")]
+    assert _answer(oh, "oh", 1 / 3) is None
+
+
+def test_rasp_is_rough_not_hissy():
+    from shantifier.vocals.kokoro import roughen
+
+    sr = 24000
+    t = np.arange(sr) / sr
+    voice = sum(np.sin(2 * np.pi * 150 * h * t) / h for h in range(1, 40)).astype(np.float32) * 0.3  # partials to 5.9 kHz
+    rough = roughen(voice, sr, 0.4)
+    f = np.fft.rfftfreq(sr, 1 / sr)
+    p = np.abs(np.fft.rfft(rough)) ** 2
+    # Little breath hiss above the voice's partials (the old rasp put 2.5e-4 there).
+    assert p[(f > 7000) & (f < 11000)].sum() / p.sum() < 1.5e-4
+    # ...but the tone itself rattles: loudness moving at 70-120 Hz.
+    env = np.abs(rough)
+    e = np.abs(np.fft.rfft(env - env.mean())) ** 2
+    e0 = np.abs(np.fft.rfft(np.abs(voice) - np.abs(voice).mean())) ** 2
+    band = (f > 70) & (f < 120)
+    assert e[band].sum() > 10 * e0[band].sum()

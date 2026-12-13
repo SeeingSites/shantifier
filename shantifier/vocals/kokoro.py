@@ -283,7 +283,8 @@ class KokoroSinger:
         pred_n = np.asarray(self._run(ids, style, durs, f0)[3]).reshape(-1)[: len(f0)]
         energy = self._energy(pred_n, sung)
         audio = np.asarray(self._run(ids, style, durs, f0, energy)[0]).reshape(-1)
-        return audio.astype(np.float32), start + singer.delay
+        audio = hold_level(audio.astype(np.float32), sung)
+        return audio, start + singer.delay
 
     max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "12"))
     # Half a second of silence before each phrase: with less, the model
@@ -472,8 +473,8 @@ class KokoroCrewBackend(VocalBackend):
 
     Options: ``lead_voice`` (Kokoro speaker for the shantyman; ``a+b`` blends
     two), ``crew_size`` (singers on the crew lines; default 6),
-    ``voice_center`` (MIDI note the tune is moved near by octaves; default 52,
-    E3), ``grit`` (the shantyman's rasp, 0..1; default 0.4), ``seed``.
+    ``voice_center`` (MIDI note the tune is moved near by octaves; default 54,
+    F#3), ``grit`` (the shantyman's rasp, 0..1; default 0.4), ``seed``.
     """
 
     name = "kokoro"
@@ -486,7 +487,7 @@ class KokoroCrewBackend(VocalBackend):
         singer = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
         lead_voice = opts.get("lead_voice") or LEAD_VOICE
         crew_n = int(opts.get("crew_size") or 6)
-        center = float(opts.get("voice_center") or 52)
+        center = float(opts.get("voice_center") or 54)
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         transpose = choose_transpose(ctx.shanty, center)
         segs = plan_segments(ctx.shanty, singer.text, transpose)
@@ -547,10 +548,40 @@ class KokoroCrewBackend(VocalBackend):
         return path
 
 
+def hold_level(audio: np.ndarray, sung: np.ndarray, min_hold: float = 0.45, limit_db: float = 8.0) -> np.ndarray:
+    """Keep a held vowel at one loudness: the model still lets a long vowel
+    fade or swell (it was trained on speech). ``sung`` marks the vowel frames
+    (evenly spread over ``audio``); each run of them longer than ``min_hold``
+    seconds is evened out to its median loudness, by at most ``limit_db``."""
+    if not len(audio) or not sung.any():
+        return audio
+    from scipy.ndimage import uniform_filter1d
+
+    per = len(audio) / len(sung)
+    env = np.sqrt(uniform_filter1d(audio.astype(np.float64) ** 2, max(1, int(0.03 * SR)))) + 1e-9
+    gain = np.ones(len(audio))
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], sung.astype(int), [0]])))
+    lim = 10 ** (limit_db / 20)
+    for a, b in zip(edges[::2], edges[1::2]):
+        s, e = int(a * per), min(len(audio), int(b * per))
+        if e - s < min_hold * SR:
+            continue
+        target = float(np.median(env[s:e]))
+        g = np.clip(target / env[s:e], 1 / lim, lim)
+        ramp = min(int(0.04 * SR), (e - s) // 4)
+        fade = np.ones(e - s)
+        fade[:ramp] = np.linspace(0, 1, ramp)
+        fade[e - s - ramp :] = np.linspace(1, 0, ramp)
+        gain[s:e] = 1 + (g - 1) * fade
+    gain = uniform_filter1d(gain, max(1, int(0.05 * SR)))
+    return (audio * gain).astype(np.float32)
+
+
 def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarray:
     """A shantyman's rasp: drive the voice into soft clipping, lift the 2-4
-    kHz edge, add a fast irregular flutter in loudness (roughness) and a
-    little breath noise that follows the voice.
+    kHz edge, and make the tone itself rough rather than breathy: an
+    irregular buzz in loudness at 70-120 Hz (the rattle of a strained or
+    gravelly voice), a slower 25-60 Hz flutter, and only a trace of breath.
 
     Kokoro's voices are clean newsreader voices; a work-song lead is chesty
     and rough. ``amount`` 0..1 (0.4 by default via the ``grit`` option).
@@ -566,15 +597,19 @@ def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarra
     sat = np.tanh(x * drive) / np.tanh(drive)
     win = max(1, int(0.02 * sr))
     env = np.sqrt(np.convolve(x**2, np.ones(win) / win, mode="same"))
-    breath = signal.sosfilt(signal.butter(2, [1500, 6000], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
-    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.15 * amount
+    # A trace of breath, kept below the voice's own upper partials (more reads as hiss).
+    breath = signal.sosfilt(signal.butter(2, [1000, 3500], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.03 * amount
     edge = signal.sosfilt(signal.butter(2, [2000, 4000], btype="band", fs=sr, output="sos"), sat)
     y = (1 - 0.7 * amount) * x + 0.7 * amount * sat + 0.6 * amount * edge
-    # Roughness: a fast, irregular flutter in loudness (25-60 Hz), which the
-    # ear hears as a gravelly voice rather than as hiss.
-    flutter = signal.sosfiltfilt(signal.butter(2, [25, 60], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
-    flutter /= np.sqrt(np.mean(flutter**2)) + 1e-9
-    y = y * (1.0 + 0.35 * amount * np.clip(flutter, -2.5, 2.5)) + breath
+
+    def band_noise(lo, hi):
+        z = signal.sosfiltfilt(signal.butter(2, [lo, hi], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+        return np.clip(z / (np.sqrt(np.mean(z**2)) + 1e-9), -2.5, 2.5)
+
+    # Roughness: loudness rattling irregularly at 70-120 Hz (about a third
+    # deep at the default grit) over a slower 25-60 Hz flutter.
+    y = y * (1.0 + 0.8 * amount * 0.5 * band_noise(70, 120)) * (1.0 + 0.3 * amount * band_noise(25, 60)) + breath
     return (y * peak / (np.max(np.abs(y)) + 1e-9)).astype(np.float32)
 
 

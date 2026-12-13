@@ -72,10 +72,17 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
 VOCAL_LEVEL = 1.9
 # The shantyman's lines over the crew's level (he sings alone against the
 # whole band; a crew of seven carries itself).
-LEAD_LIFT_DB = 3.0
+LEAD_LIFT_DB = 5.0
 DUCK = 0.0
 CARVE = 0.9
 PERC_LEVEL = 1.0
+
+
+def _envelope(x: np.ndarray, sr: int) -> np.ndarray:
+    """0..1 loudness envelope of a voice track (120 ms windows, its own 90th
+    percentile as full)."""
+    e = np.sqrt(np.convolve(np.mean(x**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
+    return np.clip(e / (np.percentile(e[e > 0], 90) + 1e-9) if np.any(e > 0) else e, 0.0, 1.0)
 
 
 def mix(
@@ -120,22 +127,22 @@ def mix(
         wet_send = wet_send + (perc + claps) * 0.3
     if voc is not None:
         voc = fit_length(voc, n)
-        peak = np.abs(voc).max() + 1e-9
-
-        def glue(x):  # a touch of saturation to glue the voices (the shantyman's own rasp is added when he is sung)
-            return np.tanh(x * (1.3 / peak)) / np.tanh(1.3)
-
-        g = (rb / (_rms(glue(voc)) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        lead = None
         if lead_wav is not None and Path(lead_wav).exists():
-            # The shantyman's lines come up on their own: the level above is
-            # set by all the voices together, so lifting the crew (or a loud
-            # chorus) would otherwise push him down.
+            # The shantyman's lines come up on their own. The voices' overall
+            # level below stays the same, so this sets him against the crew.
             lead = fit_length(_stereo(read_audio(lead_wav, sr=sr)[0]), n)
             voc = voc + (10 ** (LEAD_LIFT_DB / 20) - 1.0) * lead
-        voc = glue(voc) * g
-        # While someone sings, the band steps out of the voice's way.
-        env = np.sqrt(np.convolve(np.mean(voc**2, axis=1), np.ones(int(0.12 * sr)) / int(0.12 * sr), mode="same"))
-        env = np.clip(env / (np.percentile(env[env > 0], 90) + 1e-9) if np.any(env > 0) else env, 0.0, 1.0)
+        # A touch of saturation to glue the voices, measured after the lift so
+        # it doesn't squash the shantyman back down.
+        peak = np.abs(voc).max() + 1e-9
+        voc = np.tanh(voc * (1.3 / peak)) / np.tanh(1.3) * peak
+        voc = voc * (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        # While someone sings, the band steps out of the voice's way; under
+        # the shantyman alone it steps aside fully however loud the crew is.
+        env = _envelope(voc, sr)
+        if lead is not None:
+            env = np.maximum(env, _envelope(lead, sr))
         # Mostly in the voice's own range (about 0.9-3.5 kHz), where the words are.
         from scipy import signal
 

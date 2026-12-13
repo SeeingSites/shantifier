@@ -80,7 +80,10 @@ How the song is changed, and what is kept:
   other lines come in pairs, and after each pair (or a single long line, or
   the last line, but never just before the chorus) the crew answers, no more
   than a bar after him, once his sentence is finished (it waits while a line
-  runs straight on into the next). The answer is a whole phrase from the
+  runs on into the next with under 0.3 s between, starts with a word like
+  "of" or "cause", or ends on one like "the"), though never more than eight
+  bars after its last answer. A line of one or two words ("oh") isn't
+  answered. The answer is a whole phrase from the
   end of the song's own hook (the line it repeats most): from the line's
   start, a breath or a comma, up to nine syllables, sung to the hook's own
   notes and rhythm in two bars of 6/8 (one of 4/4; a phrase too quick for
@@ -96,7 +99,8 @@ How the song is changed, and what is kept:
 - **The band.** It starts with the crew stamping alone, then the squeezebox,
   bass and bodhran come in, and the fiddle plays the song's hook before
   anyone sings. The squeezebox speaks a touch early (it is slow to sound), so
-  its oom-pah lands on the jig's beats. Under the shantyman it plays lighter (a squeezebox
+  its oom-pah lands on the jig's beats (the second off-eighth chord, struck
+  again right after the first, a little earlier still). Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
   on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
   claps, and with singers the crew carries the tune alone (the band doubles
@@ -238,18 +242,20 @@ cache), and for every line:
 2. lays the syllables on the tune: consonants just before the beat, the vowel
    held for the note (a vowel over 0.3 s is sung as a run of the same vowel,
    which Kokoro keeps clearer than one long sound), glides between notes and a little vibrato on long ones;
-3. asks the model how loud it would say it, and lifts the held vowels so they
-   don't fade;
+3. asks the model how loud it would say it, lifts the held vowels, and then
+   evens out any vowel held over half a second (by up to 8 dB) so it neither
+   fades nor swells;
 4. renders the shantyman once, roughened (soft clipping, a lifted 2-4 kHz
-   edge, a fast irregular flutter in loudness, a little breath noise and
-   pitch waver;
+   edge, an irregular 70-120 Hz rattle and a slower flutter in loudness, and
+   only a trace of breath, so it reads as a rough voice rather than hiss;
    `--grit 0` turns it off, `1` is roughest), and the crew once per voice,
    with the harmony voices a diatonic third below, then spreads them across
    the stereo field. The shantyman's lines also go to `vocals_lead.wav`, so
-   the mix can lift them 3 dB over the crew's level.
+   the mix can lift them 5 dB over the crew's level, and the band steps
+   aside under them however loud the crew is.
 
 The shantyman is the `am_onyx` voice (`--lead-voice` picks another; `a+b`
-blends two) and the tune is moved by octaves near E3 (`--voice-center 52`).
+blends two) and the tune is moved by octaves near F#3 (`--voice-center 54`).
 Songs made with it can be used freely: Kokoro is Apache-2.0. Shantifier still
 writes a credit line to `<output>-credits.txt`.
 
