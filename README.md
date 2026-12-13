@@ -79,15 +79,16 @@ How the song is changed, and what is kept:
   is split in two at a breath or a comma (never mid-phrase). The shantyman's
   other lines come in pairs, and after each pair (or a single long line, or
   the last line, but never just before the chorus) the crew answers, no more
-  than a bar after him. The answer is the end of the song's own hook (the
-  line it repeats most): three to seven notes starting at a natural break,
-  sung to the hook's own notes and rhythm in two bars of 6/8 (one of 4/4),
-  with the band's chord holding its last note. So a song whose hook is "why
-  do you always take and never give" gets the crew answering "always take
-  and never give". A song that repeats no line has no hook, so the crew
-  echoes the end of the shantyman's own line instead, the way a crew
-  repeats the shantyman. Off-scale notes move a semitone into the scale the
-  way the tune was going, and pitch-tracker slips are left out.
+  than a bar after him, once his sentence is finished (it waits while a line
+  runs straight on into the next). The answer is a whole phrase from the
+  end of the song's own hook (the line it repeats most): from the line's
+  start, a breath or a comma, up to nine syllables, sung to the hook's own
+  notes and rhythm in two bars of 6/8 (one of 4/4), with the band's chord
+  holding its last note. So a song whose hook is "why do you always take and
+  never give" gets the crew answering with that phrase. A song that repeats
+  no line has no hook, so the crew echoes the end of the shantyman's own
+  line instead, the way a crew repeats the shantyman. Notes are kept as the
+  song sang them; only a lone pitch-tracker spike is moved back by octaves.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)
