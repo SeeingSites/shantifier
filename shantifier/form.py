@@ -110,6 +110,12 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     # end of the shantyman's line instead.
     hook = hook_index([p.text for p in phrases])
     fixed = _answer(tidied[hook], phrases[hook].text, step) if hook >= 0 else None
+    if fixed is None and tags:
+        # No line comes back whole, but a shanty's crew sings one refrain the
+        # whole way through: the end of the line that shares the most words
+        # with the others ("when we get scared to live" / "...to love"), else
+        # the song's first line, which is often its title.
+        fixed = _refrain(phrases, tidied, step)
 
     # 2. Pack them, with crew answers after pairs of shantyman lines.
     melody: list[ScoreNote] = []
@@ -254,6 +260,35 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         role = s.phrases[nt.phrase].role
         nt.velocity = 84 + (14 if on_bar else 7 if on_beat else 0) + (8 if role == "response" else 0)
     return s
+
+
+def _refrain(phrases: list[Phrase], tidied: list[list[ScoreNote]], step: float):
+    """The crew's refrain for a song that repeats no whole line."""
+    def words(text: str) -> list[str]:
+        return [w.strip(",.!?;:").lower() for w in text.split()]
+
+    texts = [words(p.text) for p in phrases]
+    best, best_score = None, 0
+    for i, ws in enumerate(texts):
+        if phrases[i].role != "call":
+            continue
+        grams = {tuple(ws[a:b]) for a in range(len(ws)) for b in range(a + 2, min(len(ws), a + 5) + 1)}
+        sc = 0
+        for g in grams:
+            content = sum(1 for w in g if w not in _LINKS)
+            if content < 2:
+                continue
+            others = sum(1 for j, o in enumerate(texts) if j != i and any(tuple(o[a : a + len(g)]) == g for a in range(len(o))))
+            if others:
+                sc = max(sc, content * (others + 1))
+        if sc > best_score:
+            best, best_score = i, sc
+    order = ([best] if best is not None else []) + [i for i, p in enumerate(phrases) if p.role == "call"]
+    for i in order:
+        ans = _answer(tidied[i], phrases[i].text, step)
+        if ans is not None and sum(count_syllables(w) for w, *_ in ans if w) >= 4:
+            return ans
+    return None
 
 
 def _span(notes: list[ScoreNote]) -> float:

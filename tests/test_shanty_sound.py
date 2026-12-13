@@ -290,7 +290,7 @@ def _form_plan(lines, style="6/8"):
     return Shanty(style, "dorian", 2, 112.0, bpb, sub, 2 * bpb, melody, phrases, chords, float(t + 2 * bpb))
 
 
-def test_form_echoes_the_line_when_no_line_repeats():
+def test_form_keeps_one_refrain_when_no_line_repeats():
     from shantifier.form import shape
 
     words = "and every light along the road is fading in the mirror".split()
@@ -301,10 +301,10 @@ def test_form_echoes_the_line_when_no_line_repeats():
     # No breath and no comma in the long line, so it isn't cut mid-sentence;
     # it is long enough to get its own answer, and so does the last line.
     assert [r for r, _ in roles] == ["call", "response", "call", "response"]
-    # Nothing repeats, so the crew echoes the end of the line it answers.
-    for (r1, t1), (r2, t2) in zip(roles, roles[1:]):
-        if r2 == "response":
-            assert r1 == "call" and t1.endswith(t2) and 3 <= len(t2.split()) <= 9
+    # Nothing repeats, but the crew still sings one refrain the whole way
+    # through: the end of the song's first line.
+    answers = [t for r, t in roles if r == "response"]
+    assert len(set(answers)) == 1 and " ".join(words).endswith(answers[0]) and 3 <= len(answers[0].split()) <= 9
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
     # No two phrases overlap.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
