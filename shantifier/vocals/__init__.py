@@ -13,6 +13,8 @@ Built-in backends:
 * ``diffsinger`` - a local DiffSinger voicebank sings the lyrics: one voice
                 for the shantyman, stacked voices for the crew (free, no
                 account; install a voice with ``shantify-voice install chiaki``).
+* ``soulx``   - SoulX-Singer, a singing model, takes on synthetic voices
+                and sings the shantyman and crew (``shantify-voice install soulx``).
 * ``command`` - run any external program (a local singing synthesizer, or a
                 script that calls a cloud API) through a command template.
 
@@ -30,6 +32,7 @@ from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
 from .kokoro import KokoroCrewBackend, kokoro_installed
 from .retime import RetimeBackend
+from .soulx import SoulXCrewBackend
 
 BACKENDS: dict[str, type[VocalBackend]] = {
     "none": InstrumentalBackend,
@@ -39,6 +42,7 @@ BACKENDS: dict[str, type[VocalBackend]] = {
     "diffsinger": DiffSingerBackend,
     "kokoro": KokoroCrewBackend,
     "crew": KokoroCrewBackend,
+    "soulx": SoulXCrewBackend,
 }
 
 

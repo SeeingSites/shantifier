@@ -200,3 +200,15 @@ def test_world_puts_a_drifting_vowel_back_on_its_note():
     mid = f[10:-10]
     assert np.median(np.abs(1200 * np.log2(mid[mid > 0] / 130.8))) < 25
     assert len(y) == len(x)
+
+
+def test_soulx_score_holds_words_and_rests():
+    from shantifier.vocals.soulx import arpabet, meta_for, score_items
+
+    notes = [(1.0, 1.5, 57, "rolling"), (1.5, 2.0, 59, ""), (2.5, 3.0, 60, "home")]
+    items = score_items(notes, 0.5, arpabet)
+    meta = meta_for(items, 0.5, 3.0)
+    assert meta["phoneme"].split() == ["<SP>", "en_R-OW1-L-IH0-NG", "en_R-OW1-L-IH0-NG", "<SP>", "en_HH-OW1-M"]
+    assert meta["note_type"].split() == ["1", "2", "3", "1", "2"]
+    assert meta["note_pitch"].split() == ["0", "57", "59", "0", "60"]
+    assert abs(sum(float(x) for x in meta["duration"].split()) - 2.5) < 1e-6
