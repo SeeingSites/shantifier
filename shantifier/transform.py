@@ -260,7 +260,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
         bpm=bpm,
         beats_per_bar=beats_per_bar,
         subdivision=subdivision,
-        lead_in_beats=float(shift),
+        lead_in_beats=float(min(nt.beat for nt in placed)) if placed else float(opts.intro_beats),
         melody=placed,
         phrases=phrases,
         chords=chords,

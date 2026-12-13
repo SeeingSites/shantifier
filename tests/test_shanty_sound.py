@@ -221,10 +221,19 @@ def test_form_hook_keeps_its_tune_but_sings_its_own_words():
     assert [n.word for n in b] == w2  # with its own words
 
 
-def test_form_answer_is_two_bars_in_four_four():
+def test_form_answer_is_one_bar_in_four_four():
     from shantifier.form import shape
 
     plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])], style="4/4")
     s = shape(plan, is_major=False)
     tag = s.phrases[1]
-    assert tag.text == "Heave ho, and away!" and tag.end_beat - tag.start_beat == 8
+    assert tag.text == "Heave ho, and away!" and tag.end_beat - tag.start_beat == 4
+
+
+def test_form_starts_after_the_intro_even_when_the_song_sings_late():
+    from shantifier.form import shape
+
+    plan = _form_plan([("call", "a short line", [(0, 1, "a"), (1, 1, "short"), (2, 2, "line")])])
+    plan.lead_in_beats = -20.0  # the offset a late first vocal used to leave here
+    s = shape(plan, is_major=False)
+    assert min(n.beat for n in s.melody) >= 4 and s.lead_in_beats >= 4

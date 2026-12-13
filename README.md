@@ -67,7 +67,7 @@ How the song is changed, and what is kept:
   company (shantyman and crew) on them. A shantyman line longer than four bars
   is split into two short calls. After each call (unless the chorus comes
   next) the crew answers with the same short refrain, "Heave ho, and away!"
-  (two bars), and the song ends on one.
+  (two bars of 6/8, one of 4/4), and the song ends on one.
   Without lyrics, phrases are found from breaths, held notes and bar lines,
   and alternate between shantyman and crew. (`--vocals retime` keeps the
   song's own timeline, since it moves the original singer.)

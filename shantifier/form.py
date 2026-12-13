@@ -12,7 +12,7 @@ rebuilds the timeline the way a shanty is sung:
 * No syllable is held longer than a bar; a held note becomes note plus rest.
   Words the singer rushed get at least an eighth note per syllable.
 * A shantyman line longer than four bars is split at the word nearest its
-  middle into two short calls.
+  middle (again, until every part is four bars or less) into short calls.
 * After each shantyman call that is not followed by the crew, the crew
   answers with the same short refrain ("Heave ho, and away!"), so the song
   trades call and response the whole way through. The shantyman's next
@@ -49,10 +49,10 @@ CREW_TAGS = ["Heave ho, and away!", "Haul, boys, and away!", "Roll, boys, roll a
 # 0 = tonic, 2 = third, 4 = fifth, 1 = second (of the mode's scale).
 _TAG_TUNE = {
     "6/8": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 2 / 3, 2), (2 + 2 / 3, 1 / 3, 1), (3.0, 1.0, 0)],
-    "4/4": [(0.0, 2.0, 4), (2.0, 2.0, 4), (4.0, 1.0, 2), (5.0, 1.0, 1), (6.0, 2.0, 0)],
+    "4/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 1.0, 0)],
     "3/4": [(0.0, 1.0, 4), (1.0, 1.0, 4), (2.0, 0.5, 2), (2.5, 0.5, 1), (3.0, 3.0, 0)],
 }
-_TAG_BARS = {"6/8": 2, "4/4": 2, "3/4": 2}
+_TAG_BARS = {"6/8": 2, "4/4": 1, "3/4": 2}
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -97,16 +97,22 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
                         break
             else:
                 hooks.append((p.text, [replace(n) for n in notes]))
-        if tags and p.role == "call" and _span(notes) > 4 * bpb:
-            lines.extend(_split_call(p, notes, bpb))
-        else:
-            lines.append((p, notes))
+        todo = [(p, notes)]
+        while todo:  # split long calls until every part is four bars or less
+            q, ns = todo.pop(0)
+            parts = _split_call(q, ns, bpb) if tags and q.role == "call" and _span(ns) > 4 * bpb else [(q, ns)]
+            if len(parts) == 1:
+                lines.append(parts[0])
+            else:
+                todo[:0] = parts
 
     # 2. Pack them, with crew answers after shantyman lines.
     melody: list[ScoreNote] = []
     new_phrases: list[Phrase] = []
     blocks: list[tuple[int, int, str]] = []  # (first bar, bars, kind) for harmony
-    cursor = int(math.ceil(s.lead_in_beats / bpb - 1e-6))  # bar where the first line's downbeat goes
+    # The bar where the first line's downbeat goes: where the plan put the
+    # first sung note (after the intro), whenever the song starts singing.
+    cursor = max(1, int(math.floor(min(n.beat for n in s.melody) / bpb + 0.5)))
 
     def add_tag(bar: int) -> int:
         idx = len(new_phrases)
@@ -155,8 +161,10 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
         if answer:
             prev_end = add_tag(bar + line_bars) * bpb - 1e-6
             used += _TAG_BARS.get(s.style, 2)
-        # A line (with its answer) takes two or four bars, or an even number.
-        used = 2 if used <= 2 else 4 if used <= 4 else 2 * int(math.ceil(used / 2))
+        # In 6/8 a line (with its answer) takes two or four bars, or an even
+        # number; a 4/4 bar is long enough to need no rounding.
+        if bpb < 4:
+            used = 2 if used <= 2 else 4 if used <= 4 else 2 * int(math.ceil(used / 2))
         cursor = bar + used
         answered = answer
     if tags and not answered:
@@ -168,6 +176,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
 
     s.melody = melody
     s.phrases = new_phrases
+    s.lead_in_beats = float(min(n.beat for n in melody))
     s.total_beats = float(total_bars * bpb)
     s.chords = _harmonize(s, melody, blocks, total_bars, is_major)
     s.time_map = []  # the original timeline no longer applies
