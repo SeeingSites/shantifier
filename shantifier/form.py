@@ -201,6 +201,8 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         if answer is None:
             continue
         end = block + unit * int(math.ceil((cursor + tag_bars - block) / unit))
+        if end - (cursor + tag_bars) > 1:
+            end = block + even(cursor + tag_bars - block)  # don't leave the crew waiting two bars
         at = end - tag_bars
         # Fill the wait for the answer by holding the line's last note on
         # (up to a bar); any rest of it is the band's.
