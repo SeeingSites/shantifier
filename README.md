@@ -66,11 +66,15 @@ How the song is changed, and what is kept:
   the song had them: each line starts on a bar line, lines take two or four
   bars, no word is held longer than a bar, and rushed words get at least an
   eighth note per syllable. Words a pop singer sings an eighth early and holds
-  across the beat are moved onto the beat. Lines the song repeats (its chorus or hook) go to
+  across the beat are moved onto the beat. A line the song only chants (rap, or a
+  pop line on one or two notes) gets a shanty tune with the same rhythm and
+  words: up to the fifth and back down; other lines keep their tune, with
+  long runs on one note broken up. Lines the song repeats (its chorus or hook) go to
   the crew and are sung to the same tune and chords every time, with the whole
   company (shantyman and crew) on them. A shantyman line longer than four bars
   is split into two short calls. After each call (unless the chorus comes
-  next) the crew answers with the same short refrain, "Roll, boys, roll and go!"
+  next, or the call is short and so is the next one: two short calls share
+  an answer) the crew answers with the same short refrain, "Roll, boys, roll and go!"
   (two bars of 6/8, one of 4/4) over a dominant-to-home cadence, and the song
   ends on one.
   Without lyrics, phrases are found from breaths, held notes and bar lines,

@@ -89,7 +89,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
     lines: list[tuple[Phrase, list[ScoreNote]]] = []
     hooks: list[tuple[str, list[ScoreNote]]] = []
     for p in phrases:
-        notes = _tidy(by_phrase[p.index], bpb, step, max_hold)
+        notes = _give_tune(_tidy(by_phrase[p.index], bpb, step, max_hold), s.tonic, scale, p.role)
         if p.role == "response" and p.text:
             for text, tune in hooks:
                 if similar(text, p.text) >= 0.75:
@@ -128,6 +128,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
 
     prev_end = cursor * bpb - bpb / 2  # a pickup may start in the last intro bar
     answered = False
+    paired = False
     for k, (p, notes) in enumerate(lines):
         first = min(n.beat for n in notes)  # negative for a pickup
         # The previous line's last note may be cut short (to two eighths) so a
@@ -157,6 +158,16 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True, refrain: str = CREW
         )
         nxt = lines[k + 1][0].role if k + 1 < len(lines) else None
         answer = tags and p.role == "call" and nxt != "response"
+        # Fast, wordy songs have many short lines: two short calls (a bar of
+        # 4/4 or two of 6/8 each) share one answer, as "call, call, answer",
+        # instead of the crew answering every half-line.
+        if answer and nxt == "call" and not paired and (last - placed[0].beat) <= 4 + 1e-6:
+            nxt_notes = lines[k + 1][1]
+            if _span(nxt_notes) <= 4 + 1e-6:
+                answer = False
+                paired = True
+        elif answer:
+            paired = False
         blocks.append((bar, line_bars, "line"))
         used = line_bars
         prev_end = last
@@ -313,6 +324,76 @@ def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> lis
     for n in ns:
         n.beat -= anchor
     return ns
+
+
+def _degree_pitch(home: int, scale: tuple[int, ...], d: int) -> int:
+    return home + 12 * (d // 7) + scale[d % 7]
+
+
+def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role: str) -> list[ScoreNote]:
+    """A shanty tune for a line the song only chants.
+
+    Rapped or spoken lines (and some pop lines) sit on one or two notes; a
+    shanty line climbs and falls. A line of five or more notes on two
+    pitches or fewer gets a new tune with the same rhythm and words: it
+    starts on the home chord (from the fifth below when it starts with a
+    pickup), climbs to the fifth by two-thirds of the way, and comes down to
+    the second (the crew's refrain then lands home) or, for a crew line, to
+    home itself. Beats get chord tones, the notes between step. Other lines
+    keep their tune; only runs of four or more notes on one pitch are broken
+    up, every other note moving to the next chord tone up.
+    """
+    if len(notes) < 3:
+        return notes
+    pitches = [n.pitch for n in notes]
+    runs, r = [], 1
+    for a, b in zip(pitches, pitches[1:]):
+        r = r + 1 if a == b else 1
+        runs.append(r)
+    flat = len(set(pitches)) <= 2 and len(notes) >= 5
+    if not flat and max(runs, default=1) < 4:
+        return notes
+    med = sorted(pitches)[len(pitches) // 2]
+    home = tonic + 12 * round((med - 3 - tonic) / 12)
+    out = [replace(n) for n in notes]
+    if not flat:
+        run = 1
+        for k in range(1, len(out)):
+            run = run + 1 if pitches[k] == pitches[k - 1] else 1
+            if run >= 3 and run % 2 == 1:
+                # the next chord tone up: two scale steps
+                deg = min(range(-14, 22), key=lambda d: abs(_degree_pitch(home, scale, d) - pitches[k]))
+                out[k].pitch = _degree_pitch(home, scale, deg + 2)
+        return out
+    n = len(out)
+    end = 1 if role == "call" else 0
+    pickup = out[0].beat < -1e-6
+    start = -3 if pickup else 0
+    prev = None
+    same = 0
+    for k, nt in enumerate(out):
+        t = k / (n - 1)
+        if t <= 0.65:
+            target = start + (4 - start) * (t / 0.65)
+        else:
+            target = 4 + (end - 4) * ((t - 0.65) / 0.35)
+        on_beat = abs(nt.beat - round(nt.beat)) < 1e-6
+        if k == 0 or k == n - 1:
+            d = start if k == 0 else end
+        elif on_beat:
+            d = min((-3, 0, 2, 4, 7), key=lambda c: (abs(c - target), c))
+        else:
+            d = prev + (1 if target > prev + 0.5 else -1 if target < prev - 0.5 else 0)
+        if d == prev:
+            same += 1
+            if same >= 2:
+                d = prev + (1 if target >= prev else -1)
+                same = 0
+        else:
+            same = 0
+        nt.pitch = _degree_pitch(home, scale, d)
+        prev = d
+    return out
 
 
 def tag_notes(text: str, style: str, tonic: int, scale: tuple[int, ...], center: int, phrase: int, at: float):

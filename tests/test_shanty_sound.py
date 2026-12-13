@@ -317,3 +317,30 @@ def test_claps_can_render_to_their_own_file(tmp_path):
     c, _ = sf.read(tmp_path / "c.wav")
     assert np.abs(d[int(0.5 * sr) : int(0.6 * sr)]).max() > 0.01 and np.abs(d[int(1.0 * sr) :]).max() < 1e-3
     assert np.abs(c[: int(0.9 * sr)]).max() < 1e-6 and np.abs(c[int(1.0 * sr) : int(1.1 * sr)]).max() > 0.01
+
+
+def test_form_gives_a_chanted_line_a_tune():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    words = "people gonna hate let them do it shine like it ain't nothing".split()
+    rap = [(k * third, third, w) for k, w in enumerate(words)]  # every word on one note
+    plan = _form_plan([("call", " ".join(words), rap)])
+    s = shape(plan, is_major=False)
+    sung = [n.pitch for n in sorted(s.melody, key=lambda n: n.beat) if n.word and n.word in words]
+    assert len(set(sung)) >= 4
+    runs = [1]
+    for a, b in zip(sung, sung[1:]):
+        runs.append(runs[-1] + 1 if a == b else 1)
+    assert max(runs) <= 2
+    assert max(sung) - min(sung) >= 5  # it climbs to the fifth and back
+
+
+def test_form_short_calls_share_one_answer():
+    from shantifier.form import shape
+
+    third = 1 / 3
+    short = lambda ws: [(k * 2 * third, 2 * third, w) for k, w in enumerate(ws.split())]  # noqa: E731
+    lines = [("call", t, short(t)) for t in ["haul the line", "make it fast", "pull the rope", "tie it down"]]
+    s = shape(_form_plan(lines), is_major=False)
+    assert [p.role for p in s.phrases] == ["call", "call", "response", "call", "call", "response"]
