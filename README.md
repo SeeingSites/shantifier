@@ -96,9 +96,8 @@ How the song is changed, and what is kept:
   bass and bodhran come in. Under the shantyman it plays lighter (a squeezebox
   drone, soft bass and chord stabs, a quiet bodhran), so the jig never stops;
   on the crew lines everyone plays: squeezebox oom-pah, bodhran, tambourine on the beat,
-  claps, and the squeezebox and fiddle doubling the tune on the choruses
-  (the crew's short answer stays theirs alone, a little louder), with a tin
-  whistle on the last chorus. It ends on a held chord and one last stamp. The bodhran,
+  claps, and with singers the crew carries the tune alone (the band doubles
+  it only when nobody sings), with a tin whistle on the last chorus. It ends on a held chord and one last stamp. The bodhran,
   stamps and claps are synthesised, not samples.
 - **Waltz time.** Songs in 3/4 are detected and each bar is regrouped into
   one bar of 6/8 (`--style 4/4` gives a 3/4 stomp instead).
