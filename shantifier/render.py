@@ -69,7 +69,7 @@ def render_midi(midi_path: Path, out_wav: Path, soundfont: Path, sample_rate: in
 # stomps and bodhran against the band. Measured on the test songs: clearing
 # only the voice range keeps the words as clear as dipping the whole band,
 # and keeps the bass, bodhran and stomps (the 6/8 lilt) at full level.
-VOCAL_LEVEL = 1.6
+VOCAL_LEVEL = 1.9
 DUCK = 0.0
 CARVE = 0.9
 PERC_LEVEL = 1.0

@@ -16,8 +16,8 @@ MuseScore General sounds best):
 * **Crew lines (responses and the crew's refrain)**: everyone in:
   squeezebox "oom-pah" (bass on the beat, chord on the off-eighths),
   bodhran, tambourine, crew claps, and the squeezebox and fiddle doubling
-  the tune on the choruses (not on the crew's short answer, which stays
-  clear); a tin whistle joins on the last chorus.
+  the tune when nobody sings (with singers the crew carries it alone, so
+  their words stay clear); a tin whistle joins on the last chorus.
 * **Ending**: a held chord with a last stomp, clap and drum stroke.
 
 6/8 is a swinging jig feel (stomp on each dotted-quarter beat, clap on the
@@ -209,14 +209,15 @@ def build_arrangement(shanty: Shanty, opts: ArrangeOptions | None = None, is_maj
         bar = int(n.beat // bpb)
         b0, b1 = n.beat, n.beat + n.length
         if role == "response":
-            # With singers the doubling stays under the voices (same notes, same
-            # range). The crew's short answer is theirs alone: doubled, the
-            # band masked it.
-            under = 6 if opts.vocals_present else 0
-            if opts.vocals_present and n.phrase in refrains:
+            # With singers the crew carries the tune alone: doubled in the
+            # same range, the band masked their words. Only the last chorus
+            # gets the tin whistle, an octave and more above them.
+            if opts.vocals_present:
+                if bar >= final_chorus and n.phrase not in refrains:
+                    note(whistle, n.velocity - 26, n.pitch + whistle_shift, b0, b1)
                 continue
-            note(squeeze_tune, n.velocity - 14 - under, n.pitch + acc_shift, b0, b1)
-            note(fiddle, n.velocity - 16 - under, n.pitch + fid_shift, b0, b1)
+            note(squeeze_tune, n.velocity - 14, n.pitch + acc_shift, b0, b1)
+            note(fiddle, n.velocity - 16, n.pitch + fid_shift, b0, b1)
             if bar >= final_chorus:
                 note(whistle, n.velocity - 22, n.pitch + whistle_shift, b0, b1)
             if not opts.vocals_present:

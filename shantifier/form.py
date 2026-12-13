@@ -42,9 +42,9 @@ from .lyrics import hook_index, similar
 from .transform import MODE_CHORDS, chord_set, count_syllables, voice_chord
 from .types import Phrase, ScoreNote, Shanty
 
-# The crew's refrain fits in two bars of 6/8 (one of 4/4): up to seven
-# notes, the last held on the second bar's downbeat.
-_MAX_ANSWER = 7
+# The crew's answer fits in two bars of 6/8 (one of 4/4): up to nine
+# syllables, the last held to the end.
+_MAX_ANSWER = 9
 _TAG_BARS = {"6/8": 2, "4/4": 1, "3/4": 2}
 
 SCALES = {
@@ -82,9 +82,8 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     hooks: list[tuple[str, list[ScoreNote]]] = []
     tidied: list[list[ScoreNote]] = []
     for p in phrases:
-        notes = _in_scale(_tidy(by_phrase[p.index], bpb, step, max_hold), s.tonic, scale)
+        notes = _despike(_tidy(by_phrase[p.index], bpb, step, max_hold), s.tonic, scale)
         notes = _give_tune(notes, s.tonic, scale, p.role)
-        tidied.append(notes)
         if p.role == "response" and p.text:
             for text, tune in hooks:
                 if similar(text, p.text) >= 0.75:
@@ -94,6 +93,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
                         break
             else:
                 hooks.append((p.text, [replace(n) for n in notes]))
+        tidied.append(notes)  # as it is sung: a repeat of the hook takes the hook's tune
         parts: list[tuple[Phrase, list[ScoreNote]]] = []
         todo = [(p, notes)]
         while todo:  # split long calls (at a breath) until every part is four bars or less
@@ -189,10 +189,12 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
             continue
         calls += 1
         last_call = (whole, whole_text)
-        # The crew answers every second line (a couplet), or a single long
-        # line, or the last line; never just before the chorus comes in.
-        long_line = cursor - block >= 2 * unit - tag_bars
-        if not (tags and nxt != "response" and (calls >= 2 or long_line or nxt is None)):
+        # The crew answers every second line (a couplet), or a line of four
+        # bars or more, or the last line; never just before the chorus comes
+        # in, and never while the sentence runs on into the next line.
+        long_line = cursor - block >= unit
+        go_on = nxt is not None and calls < 4 and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None)):
             if nxt == "response" or not tags:
                 cursor = block + even(cursor - block)
                 block, calls = cursor, 0
@@ -248,6 +250,29 @@ _LINKS = set(
     "about without within when where while out into onto over under through after before until because cause "
     "'cause till like just".split()
 )
+
+
+# Words a line starts with when it finishes the line before ("out of this
+# habit | of falling"); not "and" or "but", which start a new clause.
+_RUNS_ON = set(
+    "of to for with from in on at by into onto than that which who whom whose is are was were be been "
+    "will would can could should must gonna gotta wanna".split()
+)
+
+
+def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bool:
+    """The next lyric line carries on this one's sentence: this line has no
+    closing punctuation and the next begins with a linking word, or the
+    singer ran straight on into it (under an eighth of a second between)."""
+    last = next((n.word for n in reversed(line) if n.word), "").rstrip()
+    if last[-1:] in ".!?;:":
+        return False
+    first = (nxt_text.split() or [""])[0].strip(",.!?;:").lower()
+    if first in _RUNS_ON:
+        return True
+    ends = [n.src_end for n in line if n.src_end > 0]
+    starts = [n.src_start for n in nxt if n.src_start > 0]
+    return bool(ends and starts) and 0 <= min(starts) - max(ends) < 0.12
 
 
 def _split_call(p: Phrase, notes: list[ScoreNote], bpb: int, step: float) -> list[tuple[Phrase, list[ScoreNote]]]:
@@ -378,7 +403,8 @@ def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role:
     """A shanty tune for a line the song only chants.
 
     A spoken line has no tune to keep; a shanty line climbs and falls. A
-    line of six or more notes all on one pitch gets a tune with the same
+    line of six or more notes all on one pitch (or wavering between two a
+    semitone apart, as a pitch tracker hears speech) gets a tune with the same
     rhythm and words: it
     starts on the home chord (from the fifth below when it starts with a
     pickup), climbs to the fifth by two-thirds of the way, and comes down to
@@ -389,7 +415,7 @@ def _give_tune(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...], role:
     if len(notes) < 3:
         return notes
     pitches = [n.pitch for n in notes]
-    if len(set(pitches)) > 1 or len(notes) < 6:
+    if max(pitches) - min(pitches) > 1 or len(notes) < 6:
         return notes
     med = sorted(pitches)[len(pitches) // 2]
     home = tonic + 12 * round((med - 3 - tonic) / 12)
@@ -431,37 +457,68 @@ def _answer(notes: list[ScoreNote], text: str, step: float) -> list[tuple[str, i
     it starts ("" for a word's later syllables), its pitch, and its onset
     and length in beats from the answer's first note (the hook's own rhythm).
 
-    The answer starts where the line has a natural break if it can: after a
-    rest, at the line's start or after a comma, and not on a small linking
-    word ("and never give" would be a fragment; "take and never give" is a
-    phrase); with a choice, the longer answer.
+    The answer is a whole phrase of the line: from its start, or from a rest
+    or a comma, the last such phrase of four syllables or more that fits; a
+    short line is answered whole. Only a
+    long line with no break is cut, and then not on a small linking word
+    ("and never give" would be a fragment; "take and never give" is a phrase).
     """
     starts = [i for i, n in enumerate(notes) if n.word]
     if not starts:
         return None
-    cands = [i for i in starts if 3 <= len(notes) - i <= _MAX_ANSWER] or [starts[0]]
     words = text.split()
+
+    def breath(i: int) -> bool:
+        """A phrase can start here: the line's start, after a rest, or after a comma."""
+        if i == 0:
+            return True
+        if notes[i].beat - (notes[i - 1].beat + notes[i - 1].length) >= 2 * step - 1e-6:
+            return True
+        prev = next((n.word for n in reversed(notes[:i]) if n.word), "")
+        return prev.rstrip()[-1:] in ",;:!?."
+
+    def size(i: int) -> int:
+        return sum(1 for n in notes[i:] if n.word)  # held notes are dropped first
+
+    # A whole phrase of the line, the longest that fits; a short line whole.
+    fit = [i for i in starts if breath(i) and 3 <= size(i) <= _MAX_ANSWER]
+    if fit or size(starts[0]) <= _MAX_ANSWER:
+        roomy = [i for i in fit if size(i) >= 4]
+        first = max(roomy) if roomy else min(fit) if fit else starts[0]
+        return _sung(notes[first:], words)
+    # A line that ends by repeating itself ("want from me, want from me"):
+    # the repeat is the phrase.
+    low = [w.strip(",.!?;:").lower() for w in words]
+    for m in range(len(low) // 2, 0, -1):
+        if low[-m:] == low[-2 * m : -m] and 3 <= sum(count_syllables(w) for w in low[-2 * m :]) <= _MAX_ANSWER:
+            want = low[-2 * m :]
+            for i in starts:
+                if [w.strip(",.!?;:").lower() for n in notes[i:] if n.word for w in n.word.split()] == want:
+                    return _sung(notes[i:], words)
+    cands = [i for i in starts if 3 <= size(i) <= _MAX_ANSWER] or [starts[0]]
 
     def score(i: int) -> float:
         first = notes[i].word.split()[0].strip(",.!?;:").lower()
         sc = 0.1 * (len(notes) - i) - (1.0 if first in _LINKS else 0.0)
-        if i == 0 or notes[i].beat - (notes[i - 1].beat + notes[i - 1].length) >= step - 1e-6:
+        if breath(i):
             sc += 1.0
-        elif notes[i - 1].word and notes[i - 1].word.rstrip()[-1:] in ",;:!?.":
-            sc += 0.5
         return sc
 
     first = max(cands, key=lambda i: (score(i), -i))
-    seg = notes[first:]
+    return _sung(notes[first:], words)
+
+
+def _sung(seg: list[ScoreNote], words: list[str]) -> list[tuple[str, int, float, float]]:
+    """(word, pitch, onset, length) for the answer's notes, held notes dropped
+    first if there are too many, and any of the line's last words that got no
+    note of their own added to its last word."""
     while len(seg) > _MAX_ANSWER:  # a long melisma: drop held notes, then cut
         held = [k for k in range(1, len(seg) - 1) if not seg[k].word]
         if not held:
             seg = seg[: _MAX_ANSWER - 1] + seg[-1:]
             break
-        del seg[held[-1]]
+        seg = seg[: held[-1]] + seg[held[-1] + 1 :]
     sung = [(n.word or "", n.pitch, n.beat - seg[0].beat, n.length) for n in seg]
-    # Words the line ends with that got no note of their own (sung quickly
-    # on the note before) still belong in the answer.
     have = [w.lower() for w in " ".join(w for w, *_ in sung if w).split()]
     low = [w.lower() for w in words]
     at = next((k for k in range(len(low) - len(have), -1, -1) if low[k : k + len(have)] == have), None)
@@ -524,32 +581,30 @@ def tag_notes(answer, style: str, tonic: int, scale: tuple[int, ...], phrase: in
     return out
 
 
-def _in_scale(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...]) -> list[ScoreNote]:
-    """The line's own tune, fitted to the shanty's scale: a note a long way
-    off the line's middle (a pitch-tracker slip) moves by an octave, and a note
-    outside the scale moves a semitone to the scale note that keeps the step
-    from the note before going the same way."""
-    if not notes:
+def _despike(notes: list[ScoreNote], tonic: int, scale: tuple[int, ...]) -> list[ScoreNote]:
+    """The line's own tune with pitch-tracker spikes taken out: a single
+    note more than seven semitones from both its neighbours (the same way)
+    and well away from the line's middle moves by octaves back toward them.
+    A real leap or an octave dip of two notes or more is the song's own and
+    stays; so do notes outside the scale (moving them took the tune further
+    from the song than it helped the chords)."""
+    if len(notes) < 3:
         return notes
-    pcs = {(tonic + d) % 12 for d in scale}
-    med = sorted(n.pitch for n in notes)[len(notes) // 2]
     out = [replace(n) for n in notes]
-    prev_src = prev_new = None
-    for n in out:
-        src = n.pitch
-        while n.pitch - med > 9:
-            n.pitch -= 12
-        while med - n.pitch > 9:
-            n.pitch += 12
-        p = n.pitch
-        if p % 12 not in pcs:
-            opts = [q for q in (p - 1, p + 1) if q % 12 in pcs]
-            if prev_src is not None and len(opts) > 1:
-                way = (src > prev_src) - (src < prev_src)
-                opts.sort(key=lambda q: (((q > prev_new) - (q < prev_new)) != way, abs(q - med)))
-            if opts:
-                n.pitch = opts[0]
-        prev_src, prev_new = src, n.pitch
+    med = sorted(n.pitch for n in notes)[len(notes) // 2]
+    for k in range(len(out)):
+        p = out[k].pitch
+        near = [out[j].pitch for j in (k - 1, k + 1) if 0 <= j < len(out)]
+        if abs(p - med) <= 9 or not all(abs(p - q) > 7 for q in near):
+            continue
+        if not (all(q < p for q in near) or all(q > p for q in near)):
+            continue
+        target = sum(near) / len(near)
+        while abs(p - 12 - target) < abs(p - target) and p - target > 6:
+            p -= 12
+        while abs(p + 12 - target) < abs(p - target) and target - p > 6:
+            p += 12
+        out[k].pitch = p
     return out
 
 

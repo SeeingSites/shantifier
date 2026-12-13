@@ -204,7 +204,7 @@ def test_form_echoes_the_line_when_no_line_repeats():
     # Nothing repeats, so the crew echoes the end of the line it answers.
     for (r1, t1), (r2, t2) in zip(roles, roles[1:]):
         if r2 == "response":
-            assert r1 == "call" and t1.endswith(t2) and 3 <= len(t2.split()) <= 7
+            assert r1 == "call" and t1.endswith(t2) and 3 <= len(t2.split()) <= 9
     assert " ".join(t for r, t in roles if r == "call") == " ".join(words) + " short line here"
     # No two phrases overlap.
     spans = sorted((p.start_beat, p.end_beat) for p in s.phrases)
@@ -443,3 +443,43 @@ def test_form_short_calls_share_one_answer():
     lines = [("call", t, short(t)) for t in ["haul the line", "make it fast", "pull the rope", "tie it down"]]
     s = shape(_form_plan(lines), is_major=False)
     assert [p.role for p in s.phrases] == ["call", "call", "response", "call", "call", "response"]
+
+
+def test_form_waits_for_the_end_of_the_sentence():
+    from shantifier.form import shape
+
+    third = 1 / 3
+
+    def line(text):
+        return ("call", text, [(k * 2 * third, 2 * third, w) for k, w in enumerate(text.split())])
+
+    plan = _form_plan([line("the wind is cold"), line("i am out of this habit"), line("of falling for you"), line("the sea is wide")])
+    s = shape(plan, is_major=True)
+    roles = [(p.role, p.text) for p in s.phrases]
+    # "of falling for you" finishes the line before it: no answer between them.
+    k = [t for _, t in roles].index("i am out of this habit")
+    assert roles[k + 1] == ("call", "of falling for you")
+    assert any(r == "response" for r, _ in roles[k + 2 :])
+
+
+def test_answer_is_a_whole_phrase_of_the_line():
+    from shantifier.form import _answer
+
+    words = "when the night comes down, we sail away tonight".split()
+    notes = [ScoreNote(beat=k * 1.0, length=1.0, pitch=60 + k, velocity=90, phrase=0, word=w) for k, w in enumerate(words)]
+    ans = _answer(notes, " ".join(words), 1 / 3)
+    assert " ".join(w for w, *_ in ans if w) == "we sail away tonight"
+    assert [p for _, p, *_ in ans] == [65, 66, 67, 68]
+
+
+def test_only_lone_tracker_spikes_move():
+    from shantifier.form import _despike
+
+    def ns(ps):
+        return [ScoreNote(beat=k, length=1.0, pitch=p, velocity=90, phrase=0) for k, p in enumerate(ps)]
+
+    assert [n.pitch for n in _despike(ns([60, 62, 82, 62, 60, 59]), 0, (0, 2, 4, 5, 7, 9, 11))] == [60, 62, 58, 62, 60, 59]
+    dip = [60, 62, 48, 50, 62, 60]  # a real octave dip of two notes stays
+    assert [n.pitch for n in _despike(ns(dip), 0, (0, 2, 4, 5, 7, 9, 11))] == dip
+    off = [60, 61, 63, 61, 60]  # off-scale notes stay as sung
+    assert [n.pitch for n in _despike(ns(off), 0, (0, 2, 4, 5, 7, 9, 11))] == off

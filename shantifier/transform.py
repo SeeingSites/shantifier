@@ -333,7 +333,8 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
     held most during it (or the nearest pitch around it). Notes that fall
     between words (ad-libs, "ooh"s) are dropped so every note is a syllable.
     A long syllable that the singer bent over two clear pitches keeps both.
-    A blip of pitch far from the syllable before is not trusted.
+    A blip of pitch (under a tenth of a second) is not trusted when a
+    steadier note is there.
     """
     words = [w for ln in lines if not ln.estimated for w in ln.words if w.end > w.start]
     if len(words) < 4 or not notes:
@@ -353,16 +354,14 @@ def syllable_notes(notes: list[Note], lines: list[LyricLine]) -> list[Note]:
             b = w.start + span * (j + 1) / n_syl
             over = [(min(b, n.end) - max(a, n.start), n) for n in notes if min(b, n.end) > max(a, n.start)]
             over.sort(key=lambda x: -x[0])
+            # A tracked note shorter than a tenth of a second is usually a
+            # slip on a consonant or a fading tail: a steadier note wins.
+            steady = [x for x in over if x[1].end - x[1].start >= 0.1] or over
             if over:
-                pitch = over[0][1].pitch
-                # A blip (under an eighth of a second here) far from the last
-                # syllable is a tracker slip on a consonant or a fading tail:
-                # take a steadier note under the syllable, or stay put.
-                if out and over[0][0] < 0.12 and abs(pitch - out[-1].pitch) > 4:
-                    steady = [n for ov, n in over if abs(n.pitch - out[-1].pitch) <= 4]
-                    pitch = steady[0].pitch if steady else out[-1].pitch
+                pitch = steady[0][1].pitch
             else:
-                near = min(notes, key=lambda n: min(abs(n.start - b), abs(n.end - a)))
+                pool = [n for n in notes if n.end - n.start >= 0.1] or notes
+                near = min(pool, key=lambda n: min(abs(n.start - b), abs(n.end - a)))
                 gap = min(abs(near.start - b), abs(near.end - a))
                 pitch = out[-1].pitch if out and (gap > 1.0 or abs(out[-1].end - a) < 0.3) else near.pitch
             out.append(Note(a, b, pitch, 90))

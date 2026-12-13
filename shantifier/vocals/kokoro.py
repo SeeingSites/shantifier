@@ -511,7 +511,7 @@ class KokoroCrewBackend(VocalBackend):
             # but not so loud that his verses sound far away.
             norm = 1.0 if len(people) == 1 else 1.0 / np.sqrt(sum(p.gain**2 for p in people)) * len(people) ** 0.12
             if seg.role == "response" and seg.refrain:
-                norm *= 10 ** (3 / 20)  # the crew's answer comes in strong, over the band
+                norm *= 10 ** (1.5 / 20)  # the crew's answer comes in strong (more pushes the shantyman down in the mix)
             for p in people:
                 wav, start = singer.sing(harm if p.harmony and harm else seg, p)
                 wav = _level(wav)
