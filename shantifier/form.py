@@ -45,6 +45,7 @@ from .types import Phrase, ScoreNote, Shanty
 # The crew's answer fits in two bars: up to nine
 # syllables, the last held to the end.
 _MAX_ANSWER = 9
+SOLO_SECONDS = 10.0
 _TAG_BARS = {"6/8": 2, "4/4": 2, "3/4": 2}
 
 SCALES = {
@@ -204,7 +205,15 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         long_line = cursor - block >= (unit if bpb < 4 else 3)
         # The crew never breaks into a sentence (only a runaway one, past
         # sixteen bars, as a last resort)...
-        go_on = nxt is not None and cursor - block < 4 * unit and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+        # A shantyman sings alone for ten seconds or so before the crew comes
+        # back in; past that the crew answers at the next line's end.
+        alone = (cursor - block) * bpb * 60.0 / s.bpm
+        go_on = (
+            nxt is not None
+            and cursor - block < 4 * unit
+            and alone < SOLO_SECONDS
+            and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
+        )
         # Look ahead: if the next sentence would carry the shantyman past those
         # eight bars, the crew answers now, at this sentence's end, rather
         # than breaking into the next one.
