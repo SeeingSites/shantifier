@@ -6,17 +6,21 @@ and a score (words on notes), it sings the score in that voice. Unlike
 Kokoro (a speech model made to sing), it holds notes, slides between them
 and shapes vowels the way a singer does.
 
-The voice prompts are made here, not taken from any recording: Kokoro sings
-a public-domain shanty line ("Way hey and up she rises") in a few male
-voices, roughened for the shantyman, and SoulX-Singer takes on each voice.
-So the voices are synthetic all the way down, with no real person's voice
-copied.
+The voices it copies are real men from VocalSet (CC BY 4.0): a
+bass-baritone for the shantyman and two tenors with him in the crew, each
+singing the first line of "Row, Row, Row Your Boat". Without those
+recordings, Kokoro sings a shanty line ("Way hey and up she rises") for the
+model to copy instead. Each voice follows a pitch curve drawn the way a
+person sings (``human_f0``); given only level notes the model sounds
+pitch-corrected.
 
 Install with ``shantify-voice install soulx`` (the code from GitHub, the
-model weights from Hugging Face, about 2 GB). It runs on a CPU, slowly: a
+model weights from Hugging Face, about 2 GB, and three VocalSet recordings
+from Zenodo). It runs on a CPU, slowly: a
 three-minute song takes tens of minutes. Options: ``soulx_steps`` (flow
-steps, default 16; the model was tuned at 32), ``crew_size`` (SoulX voices in
-the crew, default 3; each is doubled), ``voice_center``, ``grit``, ``seed``.
+steps for the crew, default 16; the shantyman sings at ``soulx_lead_steps``, 32), ``crew_size`` (SoulX voices in
+the crew, default 3), ``soulx_prompts`` (vocalset or kokoro), ``soulx_pitch``
+(human or score), ``voice_center``, ``seed``.
 """
 
 from __future__ import annotations

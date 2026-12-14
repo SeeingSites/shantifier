@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
     )
-    g.add_argument("--lead-voice", help="kokoro and soulx: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
+    g.add_argument("--lead-voice", help="kokoro, and soulx with --soulx-prompts kokoro: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
     g.add_argument("--grit", type=float, help="kokoro and soulx: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
     g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
@@ -78,7 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 54 for kokoro, 55 for diffsinger)"
     )
-    g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps (default 16; 32 is slower, a little smoother)")
+    g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps for the crew (default 16; the shantyman sings at 32)")
+    g.add_argument("--soulx-prompts", choices=["vocalset", "kokoro"], help="SoulX-Singer: copy real singers from VocalSet (default) or Kokoro voices")
+    g.add_argument("--soulx-pitch", choices=["human", "score"], help="SoulX-Singer: a person's pitch curve (default) or level notes")
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
@@ -121,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
             "grit": args.grit,
             "steps": args.ds_steps,
             "soulx_steps": args.soulx_steps,
+            "soulx_prompts": args.soulx_prompts,
+            "soulx_pitch": args.soulx_pitch,
             "seed": args.seed,
         },
         vocal_gain_db=args.vocal_gain,

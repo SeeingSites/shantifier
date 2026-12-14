@@ -315,19 +315,31 @@ shantify-voice install soulx
 shantify song.mp3 --vocals soulx
 ```
 
-The voices it copies are made here, not taken from anyone: Kokoro sings a
-traditional shanty line ("Way, hey, and up she rises, early in the
-morning") in a few of its male voices, the shantyman's roughened, and
-SoulX-Singer sings the whole song in each of those voices. The score goes in
-as the song's words in ARPAbet (CMU dictionary), one note at a time, with
-held notes as continuations of their word. The shantyman sings the verse
-lines; three crew voices, one a third below, each doubled a little apart in
-time and across the stereo field, sing the answers. In tests on the sample
-songs every word of the shantyman's lines was understood by a speech
-recogniser and nearly every note was within a quarter-tone of the tune.
-`--soulx-steps` sets its flow steps (default 16; the model was tuned at 32,
-which is slower), and `--lead-voice`, `--grit`, `--crew-size` (SoulX voices
-in the crew, default 3) and `--voice-center` work as for Kokoro.
+The voices it copies are real men singing: three singers from
+[VocalSet](https://doi.org/10.5281/zenodo.1442513) (Wilkins, Seetharaman,
+Wahl and Pardo, CC BY 4.0), a bass-baritone for the shantyman and two tenors
+with him in the crew, each singing the first line of "Row, Row, Row Your
+Boat". The install takes just those three recordings out of the dataset's
+zip on Zenodo and checks them against pinned checksums; where they sit in
+each recording and the notes each man sings are written down in
+`shantifier/vocals/vocalset_prompts.json`. Without them (or with
+`--soulx-prompts kokoro`), Kokoro sings a shanty line for the model to copy
+instead, which sounds more synthetic.
+
+The score goes in as the song's words in ARPAbet (CMU dictionary), one note
+at a time, with held notes as continuations of their word. The pitch does
+not go in as flat notes: each voice gets a pitch curve drawn the way a
+person sings, scooping up into a line, sliding between notes, with vibrato
+on held notes, a little wandering and a fall at the end of a line, and each
+man moves differently, so the crew sounds like several people rather than a
+tuned copy. (`--soulx-pitch score` gives the model only the notes; it then
+holds each one dead level, which sounds pitch-corrected.) The shantyman
+sings the verse lines at 32 flow steps for clear words; the crew, one of
+them a third below, answers at `--soulx-steps` (default 16), spread across
+the stereo field. On the sample songs a speech recogniser understood every
+word of the shantyman's test lines and every note was within a quarter-tone
+of the tune. It is slow on a CPU: most of an hour for a three-minute song.
+`--crew-size` and `--voice-center` work as for Kokoro.
 
 ### Singing voice (DiffSinger)
 
@@ -426,6 +438,9 @@ melody still comes through note for note.
 - Singing model (`--vocals soulx`): [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer)
   by Soul AI Lab, Apache-2.0. Downloaded by `shantify-voice install soulx`,
   never stored in this repository.
+- Voices for SoulX-Singer: [VocalSet](https://doi.org/10.5281/zenodo.1442513)
+  by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, CC BY 4.0.
+  Three recordings are downloaded at install time, never stored here.
 - Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
 - The stamping and clapping are synthesised by Shantifier; no samples.
 
