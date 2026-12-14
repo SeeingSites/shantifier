@@ -46,6 +46,7 @@ class PipelineOptions:
     vocal_cmd: str | None = None
     vocal_options: dict = field(default_factory=dict)
     vocal_gain_db: float = 0.0
+    vocal_reverb: float = 1.0  # how much of the voices' hall: 0 none, 1 the default
     soundfont: str | None = None
     mp3: bool = True
     force: bool = False
@@ -208,7 +209,8 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     if vocal_wav is None or not lead_wav.exists() or lead_wav.stat().st_mtime < Path(vocal_wav).stat().st_mtime - 60:
         lead_wav = None
     final = mix(
-        band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav, lead_wav=lead_wav
+        band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav, lead_wav=lead_wav,
+        vocal_reverb=opts.vocal_reverb,
     )
     log(f"Wrote {final}")
     if opts.mp3:

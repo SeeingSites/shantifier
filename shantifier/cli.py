@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
+    g.add_argument("--reverb", type=float, default=1.0, help="how much hall on the voices: 0 none, 1 the default, 2 twice as much")
     g.add_argument("--soundfont", help="General MIDI .sf2 soundfont (default: MuseScore General if installed, else FluidR3_GM)")
     g.add_argument("--no-mp3", action="store_true", help="only write the WAV")
     p.add_argument("--version", action="version", version=f"shantifier {__version__}")
@@ -130,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed": args.seed,
         },
         vocal_gain_db=args.vocal_gain,
+        vocal_reverb=args.reverb,
         soundfont=args.soundfont,
         mp3=not args.no_mp3,
         force=args.force,

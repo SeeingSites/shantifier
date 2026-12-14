@@ -324,11 +324,12 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
     return np.where(voiced, _midi_hz(midi), 0.0).astype(np.float32)
 
 
-def brighten(x: np.ndarray, sr: int, presence_db: float = 3.0, air_db: float = 6.0) -> np.ndarray:
+def brighten(x: np.ndarray, sr: int, presence_db: float = 3.0, air_db: float = 6.0, chest_db: float = 0.0) -> np.ndarray:
     """Give the voices back the edge of their consonants: SoulX-Singer's
     vocoder softens everything above about 4 kHz, which is where s, f, t and
     th live, and without them words blur under a band. A presence lift
-    around 3 kHz and a high shelf from 4.5 kHz (RBJ biquads)."""
+    around 3 kHz and a high shelf from 4.5 kHz (RBJ biquads); ``chest_db``
+    lifts the chest of a man's voice with a low shelf under 200 Hz."""
     from scipy.signal import lfilter
 
     def peak(f0, g, q):
@@ -348,8 +349,20 @@ def brighten(x: np.ndarray, sr: int, presence_db: float = 3.0, air_db: float = 6
         c = [(a + 1) - (a - 1) * cw + 2 * np.sqrt(a) * al, 2 * ((a - 1) - (a + 1) * cw), (a + 1) - (a - 1) * cw - 2 * np.sqrt(a) * al]
         return np.array(b) / c[0], np.array(c) / c[0]
 
+    def low_shelf(f0, g):
+        a = 10 ** (g / 40)
+        w = 2 * np.pi * f0 / sr
+        al = np.sin(w) / 2 * np.sqrt(2)
+        cw = np.cos(w)
+        b = [a * ((a + 1) - (a - 1) * cw + 2 * np.sqrt(a) * al), 2 * a * ((a - 1) - (a + 1) * cw), a * ((a + 1) - (a - 1) * cw - 2 * np.sqrt(a) * al)]
+        c = [(a + 1) + (a - 1) * cw + 2 * np.sqrt(a) * al, -2 * ((a - 1) + (a + 1) * cw), (a + 1) + (a - 1) * cw - 2 * np.sqrt(a) * al]
+        return np.array(b) / c[0], np.array(c) / c[0]
+
     y = x
-    for b, a in (peak(3000.0, presence_db, 0.9), shelf(4500.0, air_db)):
+    filters = [peak(3000.0, presence_db, 0.9), shelf(4500.0, air_db)]
+    if chest_db:
+        filters.append(low_shelf(200.0, chest_db))
+    for b, a in filters:
         y = lfilter(b, a, y, axis=0)
     return y.astype(np.float32)
 
@@ -427,6 +440,9 @@ class SoulXSinger:
 
 VOCALSET_LEAD = "male10"  # a bass-baritone
 VOCALSET_CREW = ["male3", "male7", "male10"]
+# speaking, the three deepest men: he speaks around 95 Hz, the tenor male3
+# around 100 and the bass male8 around 110 (male7, at 155, sounds young)
+VOCALSET_SPOKEN_CREW = ["male8", "male3", "male10"]
 
 
 @lru_cache(maxsize=1)
@@ -517,7 +533,10 @@ class SoulXCrewBackend(VocalBackend):
         opts = {**ctx.options, **self.options}
         model = SoulXSinger(Path(opts["soulx_dir"]) if opts.get("soulx_dir") else None, steps=int(opts.get("soulx_steps") or 16))
         shanty = ctx.shanty
-        center = float(opts.get("voice_center") or 52)
+        # said lines sit where these men speak (around A2, 110 Hz), deeper
+        # than a sung line
+        spoken = str(opts.get("delivery") or "spoken") != "sung"
+        center = float(opts.get("voice_center") or (46 if spoken else 52))
         transpose = choose_transpose(shanty, center)
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
         rng = np.random.default_rng(int(opts.get("seed") or 7))
@@ -530,14 +549,13 @@ class SoulXCrewBackend(VocalBackend):
         real = vocalset_installed(model.root) and str(opts.get("soulx_prompts") or "vocalset") != "kokoro"
         # spoken (the default): lines said over the tune, half shouted, the
         # way a shantyman calls them; sung: the tune held, with vibrato
-        spoken = str(opts.get("delivery") or "spoken") != "sung"
         lead_style, crew_style = (SPOKEN_LEAD, SPOKEN_CREW) if spoken else (LEAD_STYLE, CREW_STYLE)
         if real:
             # real men's voices from VocalSet: SoulX-Singer copies each one,
             # from his speaking voice when the lines are said
             talk = spoken and vocalset_installed(model.root, spoken=True)
             lead = VOCALSET_LEAD
-            crew_voices = VOCALSET_CREW[: max(1, crew_n)]
+            crew_voices = (VOCALSET_SPOKEN_CREW if talk else VOCALSET_CREW)[: max(1, crew_n)]
             log(
                 f"SoulX-Singer: shantyman from VocalSet {lead}, crew from {', '.join(crew_voices)}, "
                 f"{'spoken' if spoken else 'sung'}{' (from their speaking voices)' if talk else ''} (octave shift {transpose:+d})"
@@ -615,8 +633,9 @@ class SoulXCrewBackend(VocalBackend):
                         lead_out[a : a + len(seg), 0] += seg * g * left
                         lead_out[a : a + len(seg), 1] += seg * g * right
             log(f"  phrase {k + 1}/{len(by_phrase)} ({role}, {len(people)} voice{'s' if len(people) > 1 else ''})")
-        out = brighten(_to_rate(out, SR, ctx.sample_rate), ctx.sample_rate)
-        lead_out = brighten(_to_rate(lead_out, SR, ctx.sample_rate), ctx.sample_rate)
+        chest = 3.0 if spoken else 0.0
+        out = brighten(_to_rate(out, SR, ctx.sample_rate), ctx.sample_rate, chest_db=chest)
+        lead_out = brighten(_to_rate(lead_out, SR, ctx.sample_rate), ctx.sample_rate, chest_db=chest)
         peak = float(np.max(np.abs(out))) if out.size else 0.0
         if peak > 0.98:
             out *= 0.98 / peak

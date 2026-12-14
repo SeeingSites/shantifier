@@ -76,6 +76,9 @@ LEAD_LIFT_DB = 5.0
 DUCK = 0.0
 CARVE = 0.9
 PERC_LEVEL = 1.0
+# The voices' own hall (2.4 s, 35 ms before it starts, so the words come
+# first and the hall after them), as a share of the voices' level.
+VOCAL_HALL = 0.4
 
 
 def _envelope(x: np.ndarray, sr: int) -> np.ndarray:
@@ -93,6 +96,7 @@ def mix(
     perc_wav: Path | None = None,
     clap_wav: Path | None = None,
     lead_wav: Path | None = None,
+    vocal_reverb: float = 1.0,
 ) -> Path:
     """Mix band, crew percussion and vocals into one stereo file.
 
@@ -154,6 +158,10 @@ def mix(
             # a clap is too short to cover a word, and carving takes away its snap)
             perc = perc - CARVE * env[:, None] * signal.sosfiltfilt(sos, perc, axis=0)
         wet_send = wet_send + voc * 0.22
+        # and the voices get a hall of their own, longer than the band's
+        # room: a crew heard across a hold or a harbour wall, not in a booth
+        if vocal_reverb > 0:
+            dry = dry + room_reverb(voc * VOCAL_HALL * vocal_reverb, sr, seconds=2.4, seed=5, predelay=0.035)
     if perc is not None:
         dry = dry + perc + claps  # the stomps and bodhran keep their level under the voices
     out = dry + room_reverb(wet_send, sr)
@@ -182,7 +190,7 @@ def _stereo(x: np.ndarray) -> np.ndarray:
     return np.repeat(x, 2, axis=1) if x.shape[1] == 1 else x[:, :2]
 
 
-def room_reverb(x: np.ndarray, sr: int, seconds: float = 1.3, seed: int = 3) -> np.ndarray:
+def room_reverb(x: np.ndarray, sr: int, seconds: float = 1.3, seed: int = 3, predelay: float = 0.018) -> np.ndarray:
     """Convolve with a synthetic stereo room (decaying filtered noise, ~RT60 `seconds`)."""
     from scipy import signal
 
@@ -190,7 +198,7 @@ def room_reverb(x: np.ndarray, sr: int, seconds: float = 1.3, seed: int = 3) -> 
     n = int(seconds * sr)
     t = np.arange(n) / sr
     decay = np.exp(-6.9 * t / seconds)  # -60 dB at `seconds`
-    pre = int(0.018 * sr)
+    pre = int(predelay * sr)
     sos = signal.butter(2, [180, 6500], btype="band", fs=sr, output="sos")
     ir = np.zeros((n + pre, 2))
     for ch in range(2):
