@@ -245,6 +245,36 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
     return np.where(voiced, _midi_hz(midi), 0.0).astype(np.float32)
 
 
+def brighten(x: np.ndarray, sr: int, presence_db: float = 3.0, air_db: float = 6.0) -> np.ndarray:
+    """Give the voices back the edge of their consonants: SoulX-Singer's
+    vocoder softens everything above about 4 kHz, which is where s, f, t and
+    th live, and without them words blur under a band. A presence lift
+    around 3 kHz and a high shelf from 4.5 kHz (RBJ biquads)."""
+    from scipy.signal import lfilter
+
+    def peak(f0, g, q):
+        a = 10 ** (g / 40)
+        w = 2 * np.pi * f0 / sr
+        al = np.sin(w) / (2 * q)
+        b = [1 + al * a, -2 * np.cos(w), 1 - al * a]
+        c = [1 + al / a, -2 * np.cos(w), 1 - al / a]
+        return np.array(b) / c[0], np.array(c) / c[0]
+
+    def shelf(f0, g):
+        a = 10 ** (g / 40)
+        w = 2 * np.pi * f0 / sr
+        al = np.sin(w) / 2 * np.sqrt(2)
+        cw = np.cos(w)
+        b = [a * ((a + 1) + (a - 1) * cw + 2 * np.sqrt(a) * al), -2 * a * ((a - 1) + (a + 1) * cw), a * ((a + 1) + (a - 1) * cw - 2 * np.sqrt(a) * al)]
+        c = [(a + 1) - (a - 1) * cw + 2 * np.sqrt(a) * al, 2 * ((a - 1) - (a + 1) * cw), (a + 1) - (a - 1) * cw - 2 * np.sqrt(a) * al]
+        return np.array(b) / c[0], np.array(c) / c[0]
+
+    y = x
+    for b, a in (peak(3000.0, presence_db, 0.9), shelf(4500.0, air_db)):
+        y = lfilter(b, a, y, axis=0)
+    return y.astype(np.float32)
+
+
 def track_f0(wav: np.ndarray, frames: int) -> np.ndarray:
     """The pitch of a recording, one value a frame (0 where unvoiced)."""
     import librosa
@@ -489,8 +519,8 @@ class SoulXCrewBackend(VocalBackend):
                         lead_out[a : a + len(seg), 0] += seg * g * left
                         lead_out[a : a + len(seg), 1] += seg * g * right
             log(f"  phrase {k + 1}/{len(by_phrase)} ({role}, {len(people)} voice{'s' if len(people) > 1 else ''})")
-        out = _to_rate(out, SR, ctx.sample_rate)
-        lead_out = _to_rate(lead_out, SR, ctx.sample_rate)
+        out = brighten(_to_rate(out, SR, ctx.sample_rate), ctx.sample_rate)
+        lead_out = brighten(_to_rate(lead_out, SR, ctx.sample_rate), ctx.sample_rate)
         peak = float(np.max(np.abs(out))) if out.size else 0.0
         if peak > 0.98:
             out *= 0.98 / peak
