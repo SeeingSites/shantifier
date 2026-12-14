@@ -80,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps for the crew (default 16; the shantyman sings at 32)")
     g.add_argument("--soulx-prompts", choices=["vocalset", "kokoro"], help="SoulX-Singer: copy real singers from VocalSet (default) or Kokoro voices")
+    g.add_argument("--delivery", choices=["spoken", "sung"], help="SoulX-Singer: lines said over the tune like a shantyman calling them (default), or sung with vibrato")
     g.add_argument("--soulx-pitch", choices=["human", "score"], help="SoulX-Singer: a person's pitch curve (default) or level notes")
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
@@ -125,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
             "soulx_steps": args.soulx_steps,
             "soulx_prompts": args.soulx_prompts,
             "soulx_pitch": args.soulx_pitch,
+            "delivery": args.delivery,
             "seed": args.seed,
         },
         vocal_gain_db=args.vocal_gain,

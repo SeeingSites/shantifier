@@ -319,12 +319,21 @@ The voices it copies are real men singing: three singers from
 [VocalSet](https://doi.org/10.5281/zenodo.1442513) (Wilkins, Seetharaman,
 Wahl and Pardo, CC BY 4.0), a bass-baritone for the shantyman and two tenors
 with him in the crew, each singing both lines of "Row, Row, Row Your
-Boat". The install takes just those three recordings out of the dataset's
-zip on Zenodo and checks them against pinned checksums; where they sit in
-each recording and the notes each man sings are written down in
+Boat" and speaking the whole verse. The install takes just those six
+recordings out of the dataset's zip on Zenodo and checks them against
+pinned checksums; where they sit in each recording, the notes each man
+sings and the pitch he says each syllable on are written down in
 `shantifier/vocals/vocalset_prompts.json`. Without them (or with
 `--soulx-prompts kokoro`), Kokoro sings a shanty line for the model to copy
 instead, which sounds more synthetic.
+
+By default the lines are spoken over the tune rather than sung, the way a
+shantyman calls a line (`--delivery spoken`): the model copies each man's
+speaking voice, the pitch has no vibrato, the tune's leaps are flattened
+toward speech with the voice falling across each line and each syllable,
+and no word is held longer than about half a second (the crew holds a
+little longer). `--delivery sung` gives the sung version below, with the
+singing recordings, held notes and vibrato.
 
 The score goes in as the song's words in ARPAbet (CMU dictionary), one note
 at a time, with held notes as continuations of their word. The pitch does
@@ -442,7 +451,7 @@ melody still comes through note for note.
   never stored in this repository.
 - Voices for SoulX-Singer: [VocalSet](https://doi.org/10.5281/zenodo.1442513)
   by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, CC BY 4.0.
-  Three recordings are downloaded at install time, never stored here.
+  Six recordings are downloaded at install time, never stored here.
 - Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
 - The stamping and clapping are synthesised by Shantifier; no samples.
 

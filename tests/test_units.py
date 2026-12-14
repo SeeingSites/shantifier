@@ -242,3 +242,23 @@ def test_soulx_human_pitch_stops_on_unvoiced_consonants():
     assert np.all(note[:3] == 0)  # s, k
     assert note[-1] == 0  # p
     assert np.all(note[6:14] > 0)  # the vowel is sung
+
+
+def test_soulx_spoken_lines_let_go_of_long_notes_without_vibrato():
+    import numpy as np
+
+    from shantifier.vocals import soulx as S
+
+    items = [S.Item("<SP>", 0.2, 0, 1), S.Item("en_OW1", 0.6, 50, 2), S.Item("en_OW1", 0.6, 55, 3), S.Item("en_N-OW1", 0.5, 57, 2), S.Item("<SP>", 0.2, 0, 1)]
+    short = S.held_short(items, 0.45)
+    assert abs(sum(i.dur for i in short) - sum(i.dur for i in items)) < 1e-9  # same length, so it stays in time
+    assert [i.kind for i in short] == [1, 2, 1, 2, 1]
+    assert short[1].dur == 0.45 and short[3].dur == 0.45
+    # the tune's leap is squeezed toward speech, and the line drifts down
+    starts = np.concatenate([[0.0], np.cumsum([i.dur for i in items])])
+    said = S._spoken_pitch(items, starts, 0.6)
+    assert said[2] - said[1] < 55 - 50
+    assert said[3] < 57
+    f = S.human_f0(short, np.zeros(110), np.random.default_rng(0), S.SPOKEN_LEAD)
+    sung = S.human_f0(items, np.zeros(110), np.random.default_rng(0), S.LEAD_STYLE)
+    assert (f > 0).sum() < (sung > 0).sum()  # words let go, not held

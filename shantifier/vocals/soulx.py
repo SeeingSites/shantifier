@@ -15,12 +15,14 @@ person sings (``human_f0``); given only level notes the model sounds
 pitch-corrected.
 
 Install with ``shantify-voice install soulx`` (the code from GitHub, the
-model weights from Hugging Face, about 2 GB, and three VocalSet recordings
-from Zenodo). It runs on a CPU, slowly: a
+model weights from Hugging Face, about 2 GB, and six VocalSet recordings
+from Zenodo: three men singing and the same men speaking). It runs on a CPU, slowly: a
 three-minute song takes tens of minutes. Options: ``soulx_steps`` (flow
 steps for the crew, default 16; the shantyman sings at ``soulx_lead_steps``, 32), ``crew_size`` (SoulX voices in
 the crew, default 3), ``soulx_prompts`` (vocalset or kokoro), ``soulx_pitch``
-(human or score), ``voice_center``, ``seed``.
+(human or score), ``delivery`` (spoken, the default: each line said over the
+tune with no vibrato and words let go rather than held; or sung),
+``voice_center``, ``seed``.
 """
 
 from __future__ import annotations
@@ -176,9 +178,59 @@ class Style:
     fall: float = 2.5  # how far the last note of a line drops as it ends
     drift: float = 0.15  # slow wandering around the note
     late: float = 0.025  # how late the voice settles on the pitch
+    speak: float = 0.0  # 0 sings the tune; toward 1 the line is said over it
+    hold: float = 0.0  # longest a word is held, in seconds (0: as written)
 
 
 UNVOICED = {"P", "T", "K", "F", "TH", "S", "SH", "HH", "CH"}
+
+
+def _spoken_pitch(items: list[Item], starts: np.ndarray, speak: float) -> list[float]:
+    """Each note's pitch with the line said over the tune: the tune's leaps
+    squeezed toward the line's middle, and the voice drifting down across
+    the line the way a sentence does."""
+    out = [float(it.pitch) for it in items]
+    k = 0
+    while k < len(items):
+        if items[k].pitch <= 0:
+            k += 1
+            continue
+        j = k
+        while j < len(items) and items[j].pitch > 0:
+            j += 1
+        mid = float(np.median([items[i].pitch for i in range(k, j)]))
+        a, span = starts[k], max(starts[j] - starts[k], 1e-3)
+        for i in range(k, j):
+            x = (starts[i] - a) / span
+            out[i] = mid + (1 - speak) * (items[i].pitch - mid) + speak * (1.0 - 2.5 * x)
+        k = j
+    return out
+
+
+def held_short(items: list[Item], hold: float) -> list[Item]:
+    """The score with no word held longer than ``hold`` seconds: the rest of
+    a long note becomes a rest, the way a word is said and let go."""
+    out: list[Item] = []
+    held = 0.0
+    for it in items:
+        if it.kind == 1:
+            if out and out[-1].kind == 1:
+                out[-1] = Item("<SP>", out[-1].dur + it.dur, 0, 1)
+            else:
+                out.append(it)
+            continue
+        if it.kind == 2:
+            held = 0.0
+        keep = max(0.0, min(it.dur, hold - held))
+        held += it.dur
+        if keep >= 0.02:
+            out.append(Item(it.phones, keep, it.pitch, it.kind))
+        if it.dur - keep > 1e-6:
+            if out and out[-1].kind == 1:
+                out[-1] = Item("<SP>", out[-1].dur + it.dur - keep, 0, 1)
+            else:
+                out.append(Item("<SP>", it.dur - keep, 0, 1))
+    return out
 
 
 def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style | None = None, fps: float = SR / HOP) -> np.ndarray:
@@ -200,6 +252,7 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
     voiced = np.zeros(n, dtype=bool)
     rate = style.rate * float(rng.uniform(0.92, 1.08))
     phase = float(rng.uniform(0, 2 * np.pi))
+    pitch = _spoken_pitch(items, starts, style.speak) if style.speak > 0 else [float(it.pitch) for it in items]
     for k, it in enumerate(items):
         if k not in first or it.pitch <= 0:
             continue
@@ -210,18 +263,18 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
         nxt = items[k + 1] if k + 1 < len(items) else None
         from_rest = prev is None or prev.pitch <= 0
         to_rest = nxt is None or nxt.pitch <= 0
-        target = np.full(m, float(it.pitch))
+        target = np.full(m, pitch[k])
         # coming in: a scoop from below after a rest, else a slide from the last note
-        start_from = it.pitch - style.scoop * float(rng.uniform(0.6, 1.2)) if from_rest else float(prev.pitch)
+        start_from = pitch[k] - style.scoop * float(rng.uniform(0.6, 1.2)) if from_rest else pitch[k - 1]
         g = style.glide * (1.6 if from_rest else 1.0) * float(rng.uniform(0.8, 1.25))
         g = min(g, dur * 0.3)
         if g > 0:
             x = np.clip((t - style.late * (0 if from_rest else 1)) / g, 0, 1)
             ease = x * x * (3 - 2 * x)
-            target += (start_from - it.pitch) * (1 - ease)
+            target += (start_from - pitch[k]) * (1 - ease)
             # a little overshoot on a slide up or down
-            if not from_rest and abs(it.pitch - prev.pitch) >= 2:
-                over = 0.12 * np.sign(it.pitch - prev.pitch)
+            if not from_rest and abs(pitch[k] - pitch[k - 1]) >= 2:
+                over = 0.12 * np.sign(pitch[k] - pitch[k - 1])
                 target += over * np.exp(-((t - g * 1.2) / (g * 0.6 + 1e-3)) ** 2)
         # vibrato on held notes, coming in after the note has settled
         if dur > 0.25:
@@ -231,6 +284,10 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
                 env *= np.clip((dur - t) / 0.08, 0, 1)
             depth = style.vibrato * float(rng.uniform(0.75, 1.15)) * min(1.0, (dur - 0.15) / 0.5)
             target += depth * env * np.sin(2 * np.pi * rate * (a / fps + t) + phase)
+        # said, not sung: each syllable lifts on its accent and sags as it goes
+        if style.speak > 0:
+            lift = 0.8 if it.kind == 2 else 0.0
+            target += style.speak * (lift * np.exp(-t / 0.07) - 1.2 * np.clip(t / max(dur, 0.12), 0, 1))
         # falling off the end of a line
         if to_rest and dur > 0.18 and style.fall > 0:
             tail = min(0.16, dur * 0.35)
@@ -353,6 +410,8 @@ class SoulXSinger:
         person moves it (``human_f0``) and the model follows that curve;
         without one the model is given only the notes, and holds each dead
         level, which is what makes it sound pitch-corrected."""
+        if style is not None and style.hold > 0:
+            items = held_short(items, style.hold)
         target = self.proc.process(meta_for(items, 0.0, sum(i.dur for i in items)), None)
         control = "score"
         if style is not None:
@@ -377,18 +436,20 @@ def vocalset_spec() -> dict:
     return json.loads((Path(__file__).parent / "vocalset_prompts.json").read_text())
 
 
-def vocalset_installed(root: Path | None = None) -> bool:
+def vocalset_installed(root: Path | None = None, spoken: bool = False) -> bool:
     root = root or soulx_dir()
-    return all((root / "vocalset" / Path(s["member"]).name).exists() for s in vocalset_spec()["singers"].values())
+    group = vocalset_spec().get("spoken", {}) if spoken else vocalset_spec()["singers"]
+    return bool(group) and all((root / "vocalset" / Path(s["member"]).name).exists() for s in group.values())
 
 
-def vocalset_prompt(name: str, root: Path | None = None) -> tuple[np.ndarray, list[Item]]:
-    """A real man's voice to copy: his "Row, Row, Row Your
-    Boat" from VocalSet, and the notes he sings in it."""
+def vocalset_prompt(name: str, root: Path | None = None, spoken: bool = False) -> tuple[np.ndarray, list[Item]]:
+    """A real man's voice to copy: his "Row, Row, Row Your Boat" from
+    VocalSet, sung or spoken, and the notes he sings or the pitch he says
+    each syllable on."""
     import soundfile as sf
     from scipy.signal import resample_poly
 
-    s = vocalset_spec()["singers"][name]
+    s = vocalset_spec()["spoken" if spoken else "singers"][name]
     x, sr = sf.read(str((root or soulx_dir()) / "vocalset" / Path(s["member"]).name), dtype="float32")
     if x.ndim > 1:
         x = x.mean(1)
@@ -437,6 +498,10 @@ def make_prompt(voice: str, grit: float, shift: int, kokoro) -> tuple[np.ndarray
 
 LEAD_STYLE = Style(vibrato=0.4, scoop=1.5, fall=3.0, drift=0.15)
 CREW_STYLE = Style(vibrato=0.25, scoop=1.0, fall=2.0, drift=0.22, glide=0.1)
+# half said, half sung, the way a shantyman calls a line: no vibrato, the
+# tune's leaps flattened toward speech, words let go instead of held
+SPOKEN_LEAD = Style(vibrato=0.0, scoop=2.0, fall=3.5, drift=0.25, glide=0.06, speak=0.6, hold=0.45)
+SPOKEN_CREW = Style(vibrato=0.0, scoop=1.5, fall=2.5, drift=0.3, glide=0.08, speak=0.4, hold=0.6)
 
 
 class SoulXCrewBackend(VocalBackend):
@@ -463,13 +528,22 @@ class SoulXCrewBackend(VocalBackend):
         tune = float(np.median([n.pitch for n in shanty.melody])) + transpose if shanty.melody else 55.0
         p_shift = int(round(tune - 60))
         real = vocalset_installed(model.root) and str(opts.get("soulx_prompts") or "vocalset") != "kokoro"
+        # spoken (the default): lines said over the tune, half shouted, the
+        # way a shantyman calls them; sung: the tune held, with vibrato
+        spoken = str(opts.get("delivery") or "spoken") != "sung"
+        lead_style, crew_style = (SPOKEN_LEAD, SPOKEN_CREW) if spoken else (LEAD_STYLE, CREW_STYLE)
         if real:
-            # real men's voices from VocalSet: SoulX-Singer copies each one
+            # real men's voices from VocalSet: SoulX-Singer copies each one,
+            # from his speaking voice when the lines are said
+            talk = spoken and vocalset_installed(model.root, spoken=True)
             lead = VOCALSET_LEAD
             crew_voices = VOCALSET_CREW[: max(1, crew_n)]
-            log(f"SoulX-Singer: shantyman from VocalSet {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
-            lead_prompt = model.prompt(*vocalset_prompt(lead, model.root))
-            crew_prompts = [model.prompt(*vocalset_prompt(v, model.root)) for v in crew_voices]
+            log(
+                f"SoulX-Singer: shantyman from VocalSet {lead}, crew from {', '.join(crew_voices)}, "
+                f"{'spoken' if spoken else 'sung'}{' (from their speaking voices)' if talk else ''} (octave shift {transpose:+d})"
+            )
+            lead_prompt = model.prompt(*vocalset_prompt(lead, model.root, talk))
+            crew_prompts = [model.prompt(*vocalset_prompt(v, model.root, talk)) for v in crew_voices]
         else:
             lead = opts.get("lead_voice") or LEAD
             log(f"SoulX-Singer: shantyman from {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
@@ -520,7 +594,7 @@ class SoulXCrewBackend(VocalBackend):
                 # each man moves his pitch his own way: no two voices slide,
                 # wobble or fall together, which is what makes a crew sound
                 # like people rather than one voice copied
-                style = LEAD_STYLE if pr is lead_prompt else CREW_STYLE
+                style = lead_style if pr is lead_prompt else crew_style
                 steps = lead_steps if pr is lead_prompt else None  # the lead's words carry the song
                 wav = model.sing(pr, its, rng, style, steps) if human else model.sing(pr, its, steps=steps)
                 rms = float(np.sqrt(np.mean(wav[np.abs(wav) > 0.01] ** 2))) if np.any(np.abs(wav) > 0.01) else 0.0

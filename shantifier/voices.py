@@ -184,13 +184,14 @@ class _RangeFile(io.RawIOBase):
 
 def install_vocalset(dest: Path) -> None:
     """The real singers SoulX-Singer copies its voices from: a few men from
-    VocalSet (CC BY 4.0) singing "Row, Row, Row Your Boat", each taken out of
+    VocalSet (CC BY 4.0) singing and speaking "Row, Row, Row Your Boat", each taken out of
     the dataset's zip on Zenodo and checked against a pinned checksum."""
     import json
 
     spec = json.loads((Path(__file__).parent / "vocals" / "vocalset_prompts.json").read_text())
     out = dest / "vocalset"
-    want = {name: s for name, s in spec["singers"].items() if not ((out / Path(s["member"]).name).exists() and _sha256(out / Path(s["member"]).name) == s["sha256"])}
+    members = [(name, s) for name, s in spec["singers"].items()] + [(name + " speaking", s) for name, s in spec.get("spoken", {}).items()]
+    want = {name: s for name, s in members if not ((out / Path(s["member"]).name).exists() and _sha256(out / Path(s["member"]).name) == s["sha256"])}
     if want:
         print("VocalSet by Wilkins, Seetharaman, Wahl and Pardo (CC BY 4.0, https://doi.org/10.5281/zenodo.1442513)", file=sys.stderr)
         zf = zipfile.ZipFile(io.BufferedReader(_RangeFile(spec["zip"]), buffer_size=1 << 20))
