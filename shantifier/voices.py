@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import shutil
 import sys
 import tempfile
@@ -139,8 +140,73 @@ def install_soulx(dest: Path | None = None) -> Path:
         "SoulX-Singer by Soul AI Lab, Apache-2.0: https://github.com/Soul-AILab/SoulX-Singer\n"
         "Model: https://huggingface.co/Soul-AILab/SoulX-Singer\n"
     )
+    install_vocalset(dest)
     print(f"\nInstalled SoulX-Singer in {dest}. Sing with it:  shantify SONG --vocals soulx", file=sys.stderr)
     return dest
+
+
+class _RangeFile(io.RawIOBase):
+    """A remote file read with HTTP range requests, so one recording can be
+    taken out of a large zip without downloading all of it."""
+
+    def __init__(self, url: str):
+        super().__init__()
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req) as resp:
+            self.url = resp.geturl()
+            self.size = int(resp.headers["Content-Length"])
+        self.pos = 0
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = off if whence == 0 else self.pos + off if whence == 1 else self.size + off
+        return self.pos
+
+    def readinto(self, buf):
+        if self.pos >= self.size:
+            return 0
+        end = min(self.size, self.pos + len(buf)) - 1
+        req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
+        with urllib.request.urlopen(req) as resp:
+            data = resp.read()
+        buf[: len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+
+def install_vocalset(dest: Path) -> None:
+    """The real singers SoulX-Singer copies its voices from: a few men from
+    VocalSet (CC BY 4.0) singing "Row, Row, Row Your Boat", each taken out of
+    the dataset's zip on Zenodo and checked against a pinned checksum."""
+    import json
+
+    spec = json.loads((Path(__file__).parent / "vocals" / "vocalset_prompts.json").read_text())
+    out = dest / "vocalset"
+    want = {name: s for name, s in spec["singers"].items() if not ((out / Path(s["member"]).name).exists() and _sha256(out / Path(s["member"]).name) == s["sha256"])}
+    if want:
+        print("VocalSet by Wilkins, Seetharaman, Wahl and Pardo (CC BY 4.0, https://doi.org/10.5281/zenodo.1442513)", file=sys.stderr)
+        zf = zipfile.ZipFile(io.BufferedReader(_RangeFile(spec["zip"]), buffer_size=1 << 20))
+        out.mkdir(parents=True, exist_ok=True)
+        for name, s in want.items():
+            print(f"  {name} ({s['voice']})", file=sys.stderr)
+            target = out / Path(s["member"]).name
+            target.write_bytes(zf.read(s["member"]))
+            if _sha256(target) != s["sha256"]:
+                target.unlink()
+                raise RuntimeError(f"Checksum mismatch for {target.name}; the download may be damaged. Try again.")
+    (out / "NOTICE.txt").write_text(
+        "VocalSet: A Singing Voice Dataset, by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo.\n"
+        "CC BY 4.0, https://doi.org/10.5281/zenodo.1442513\n"
+    )
+    print("  checksum ok: VocalSet singers", file=sys.stderr)
 
 
 def _download(url: str, dest: Path) -> Path:

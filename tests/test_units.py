@@ -212,3 +212,20 @@ def test_soulx_score_holds_words_and_rests():
     assert meta["note_type"].split() == ["1", "2", "3", "1", "2"]
     assert meta["note_pitch"].split() == ["0", "57", "59", "0", "60"]
     assert abs(sum(float(x) for x in meta["duration"].split()) - 2.5) < 1e-6
+
+
+def test_soulx_human_pitch_moves_like_a_singer():
+    import numpy as np
+
+    from shantifier.vocals import soulx as S
+
+    items = [S.Item("<SP>", 0.2, 0, 1), S.Item("en_W-EY1", 0.4, 50, 2), S.Item("en_HH-EY1", 1.2, 53, 2), S.Item("<SP>", 0.3, 0, 1)]
+    n = int(sum(i.dur for i in items) * 50)
+    f = S.human_f0(items, np.zeros(n), np.random.default_rng(0))
+    assert len(f) == n
+    assert np.all(f[:9] == 0) and np.all(f[-14:] == 0)  # rests stay unvoiced
+    midi = 12 * np.log2(f[f > 0] / 440) + 69
+    held = 12 * np.log2(f[45:75] / 440) + 69  # the middle of the long "hey"
+    assert abs(np.median(held) - 53) < 0.3  # on the note
+    assert np.std(held) > 0.08  # but not dead level: vibrato and drift
+    assert midi[0] < 50  # scoops up into the line

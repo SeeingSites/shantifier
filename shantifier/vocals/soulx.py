@@ -156,6 +156,102 @@ def meta_for(items: list[Item], start: float, end: float) -> dict:
     }
 
 
+def _midi_hz(m):
+    return 440.0 * 2.0 ** ((np.asarray(m, dtype=float) - 69.0) / 12.0)
+
+
+@dataclass
+class Style:
+    """How a person's pitch moves: what keeps a sung line from sounding
+    pitch-corrected. Depths are in semitones."""
+
+    vibrato: float = 0.35  # peak depth on a long note
+    rate: float = 5.4  # vibrato cycles a second
+    scoop: float = 1.2  # how far below a note an entry after a rest starts
+    glide: float = 0.08  # seconds to slide from one note to the next
+    fall: float = 2.5  # how far the last note of a line drops as it ends
+    drift: float = 0.15  # slow wandering around the note
+    late: float = 0.025  # how late the voice settles on the pitch
+
+
+def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style | None = None, fps: float = SR / HOP) -> np.ndarray:
+    """A pitch curve for the score, one value a frame, the way a singer
+    moves it rather than a tuner: it slides from note to note, scoops up
+    into a line, wobbles on long notes, wanders a little, and falls off the
+    end of a line. Rests are unvoiced (0)."""
+    style = style or Style()
+    n = int(np.asarray(mel2note).reshape(-1).shape[0])
+    starts = np.concatenate([[0.0], np.cumsum([it.dur for it in items])])
+    # each frame's note, by time (the processor's own frame map is by sound, not note)
+    idx = np.clip(np.searchsorted(starts, np.arange(n) / fps, side="right") - 1, 0, len(items) - 1)
+    first: dict[int, int] = {}
+    count: dict[int, int] = {}
+    for f, k in enumerate(idx):
+        first.setdefault(int(k), f)
+        count[int(k)] = count.get(int(k), 0) + 1
+    midi = np.zeros(n)
+    voiced = np.zeros(n, dtype=bool)
+    rate = style.rate * float(rng.uniform(0.92, 1.08))
+    phase = float(rng.uniform(0, 2 * np.pi))
+    for k, it in enumerate(items):
+        if k not in first or it.pitch <= 0:
+            continue
+        a, m = first[k], count[k]
+        t = np.arange(m) / fps
+        dur = m / fps
+        prev = items[k - 1] if k > 0 else None
+        nxt = items[k + 1] if k + 1 < len(items) else None
+        from_rest = prev is None or prev.pitch <= 0
+        to_rest = nxt is None or nxt.pitch <= 0
+        target = np.full(m, float(it.pitch))
+        # coming in: a scoop from below after a rest, else a slide from the last note
+        start_from = it.pitch - style.scoop * float(rng.uniform(0.6, 1.2)) if from_rest else float(prev.pitch)
+        g = style.glide * (1.6 if from_rest else 1.0) * float(rng.uniform(0.8, 1.25))
+        g = min(g, dur * 0.45)
+        if g > 0:
+            x = np.clip((t - style.late * (0 if from_rest else 1)) / g, 0, 1)
+            ease = x * x * (3 - 2 * x)
+            target += (start_from - it.pitch) * (1 - ease)
+            # a little overshoot on a slide up or down
+            if not from_rest and abs(it.pitch - prev.pitch) >= 2:
+                over = 0.12 * np.sign(it.pitch - prev.pitch)
+                target += over * np.exp(-((t - g * 1.2) / (g * 0.6 + 1e-3)) ** 2)
+        # vibrato on held notes, coming in after the note has settled
+        if dur > 0.25:
+            onset = min(0.16, dur * 0.35)
+            env = np.clip((t - onset) / 0.2, 0, 1)
+            if not to_rest:
+                env *= np.clip((dur - t) / 0.08, 0, 1)
+            depth = style.vibrato * float(rng.uniform(0.75, 1.15)) * min(1.0, (dur - 0.15) / 0.5)
+            target += depth * env * np.sin(2 * np.pi * rate * (a / fps + t) + phase)
+        # falling off the end of a line
+        if to_rest and dur > 0.18 and style.fall > 0:
+            tail = min(0.16, dur * 0.35)
+            x = np.clip((t - (dur - tail)) / tail, 0, 1)
+            target -= style.fall * float(rng.uniform(0.6, 1.2)) * x**2
+        midi[a : a + m] = target
+        voiced[a : a + m] = True
+    # slow wander, shared across the line
+    if n:
+        noise = rng.normal(0, 1, n // 6 + 3)
+        wander = np.interp(np.arange(n) / 6.0, np.arange(len(noise)), noise)
+        wander = np.convolve(wander, np.ones(5) / 5, mode="same")
+        midi += style.drift * wander / (np.std(wander) + 1e-9) * voiced
+        midi += rng.normal(0, 0.03, n) * voiced  # the small shake of a real voice
+    return np.where(voiced, _midi_hz(midi), 0.0).astype(np.float32)
+
+
+def track_f0(wav: np.ndarray, frames: int) -> np.ndarray:
+    """The pitch of a recording, one value a frame (0 where unvoiced)."""
+    import librosa
+
+    f0, vf, _ = librosa.pyin(wav.astype(np.float32), fmin=55, fmax=700, sr=SR, frame_length=2048, hop_length=HOP, center=True)
+    f0 = np.where(vf & ~np.isnan(f0), f0, 0.0)
+    if len(f0) < frames:
+        f0 = np.pad(f0, (0, frames - len(f0)))
+    return f0[:frames].astype(np.float32)
+
+
 class SoulXSinger:
     """The model, loaded once."""
 
@@ -193,16 +289,59 @@ class SoulXSinger:
         data = self.proc.process(meta, None)
         n = data["mel2note"].shape[1]
         data["waveform"] = self.torch.from_numpy(np.pad(wav, (0, max(0, n * HOP - len(wav))))[: n * HOP]).float()[None]
+        data["f0"] = self.torch.from_numpy(track_f0(wav, n))[None].float()
         return data
 
-    def sing(self, prompt: dict, items: list[Item]) -> np.ndarray:
+    def sing(self, prompt: dict, items: list[Item], rng: np.random.Generator | None = None, style: Style | None = None, steps: int | None = None) -> np.ndarray:
+        """Sing the score. With a ``style`` the pitch is drawn the way a
+        person moves it (``human_f0``) and the model follows that curve;
+        without one the model is given only the notes, and holds each dead
+        level, which is what makes it sound pitch-corrected."""
         target = self.proc.process(meta_for(items, 0.0, sum(i.dur for i in items)), None)
+        control = "score"
+        if style is not None:
+            target["f0"] = self.torch.from_numpy(human_f0(items, target["mel2note"].cpu().numpy(), rng or np.random.default_rng(), style))[None].float()
+            control = "melody"
         with self.torch.no_grad():
             audio = self.model.infer(
                 {"prompt": prompt, "target": target}, auto_shift=False, pitch_shift=0,
-                n_steps=self.steps, cfg=self.config.infer.cfg, control="score",
+                n_steps=steps or self.steps, cfg=self.config.infer.cfg, control=control,
             )
         return audio.squeeze().cpu().numpy().astype(np.float32)
+
+
+VOCALSET_LEAD = "male10"  # a bass-baritone
+VOCALSET_CREW = ["male3", "male7", "male10"]
+
+
+@lru_cache(maxsize=1)
+def vocalset_spec() -> dict:
+    import json
+
+    return json.loads((Path(__file__).parent / "vocalset_prompts.json").read_text())
+
+
+def vocalset_installed(root: Path | None = None) -> bool:
+    root = root or soulx_dir()
+    return all((root / "vocalset" / Path(s["member"]).name).exists() for s in vocalset_spec()["singers"].values())
+
+
+def vocalset_prompt(name: str, root: Path | None = None) -> tuple[np.ndarray, list[Item]]:
+    """A real man's voice to copy: his first line of "Row, Row, Row Your
+    Boat" from VocalSet, and the notes he sings in it."""
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    s = vocalset_spec()["singers"][name]
+    x, sr = sf.read(str((root or soulx_dir()) / "vocalset" / Path(s["member"]).name), dtype="float32")
+    if x.ndim > 1:
+        x = x.mean(1)
+    from math import gcd
+
+    g = gcd(sr, SR)
+    x = resample_poly(x, SR // g, sr // g).astype(np.float32)[int(s["start"] * SR) : int(s["end"] * SR)]
+    x = x / (float(np.max(np.abs(x))) + 1e-9) * 0.7
+    return x, [Item(*i) for i in s["items"]]
 
 
 def make_prompt(voice: str, grit: float, shift: int, kokoro) -> tuple[np.ndarray, list[Item]]:
@@ -240,6 +379,10 @@ def make_prompt(voice: str, grit: float, shift: int, kokoro) -> tuple[np.ndarray
     return wav.astype(np.float32), items
 
 
+LEAD_STYLE = Style(vibrato=0.4, scoop=1.5, fall=3.0, drift=0.15)
+CREW_STYLE = Style(vibrato=0.25, scoop=1.0, fall=2.0, drift=0.22, glide=0.1)
+
+
 class SoulXCrewBackend(VocalBackend):
     """A shantyman and a crew sung by SoulX-Singer."""
 
@@ -252,21 +395,32 @@ class SoulXCrewBackend(VocalBackend):
 
         opts = {**ctx.options, **self.options}
         model = SoulXSinger(Path(opts["soulx_dir"]) if opts.get("soulx_dir") else None, steps=int(opts.get("soulx_steps") or 16))
-        kokoro = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
         shanty = ctx.shanty
         center = float(opts.get("voice_center") or 52)
         transpose = choose_transpose(shanty, center)
         grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         crew_n = int(opts.get("crew_size") or 3)
+        human = str(opts.get("soulx_pitch") or "human") != "score"
         crew_voices = [CREW[k] for k in rng.permutation(len(CREW))[: max(1, min(crew_n, len(CREW)))]]
         # The prompts sit near the tune's own register, so the voices don't strain.
         tune = float(np.median([n.pitch for n in shanty.melody])) + transpose if shanty.melody else 55.0
         p_shift = int(round(tune - 60))
-        lead = opts.get("lead_voice") or LEAD
-        log(f"SoulX-Singer: shantyman from {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
-        lead_prompt = model.prompt(*make_prompt(lead, grit, p_shift, kokoro))
-        crew_prompts = [model.prompt(*make_prompt(v, 0.25, p_shift, kokoro)) for v in crew_voices]
+        real = vocalset_installed(model.root) and str(opts.get("soulx_prompts") or "vocalset") != "kokoro"
+        if real:
+            # real men's voices from VocalSet: SoulX-Singer copies each one
+            lead = VOCALSET_LEAD
+            crew_voices = VOCALSET_CREW[: max(1, crew_n)]
+            log(f"SoulX-Singer: shantyman from VocalSet {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
+            lead_prompt = model.prompt(*vocalset_prompt(lead, model.root))
+            crew_prompts = [model.prompt(*vocalset_prompt(v, model.root)) for v in crew_voices]
+        else:
+            lead = opts.get("lead_voice") or LEAD
+            log(f"SoulX-Singer: shantyman from {lead}, crew from {', '.join(crew_voices)} (octave shift {transpose:+d})")
+            kokoro = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
+            lead_prompt = model.prompt(*make_prompt(lead, grit, p_shift, kokoro))
+            crew_prompts = [model.prompt(*make_prompt(v, 0.25, p_shift, kokoro)) for v in crew_voices]
+        lead_steps = int(opts.get("soulx_lead_steps") or 32)
 
         spb = 60.0 / shanty.bpm
         words: dict[str, list[str]] = {}
@@ -307,12 +461,15 @@ class SoulXCrewBackend(VocalBackend):
                 if not refrain:
                     people.append((lead_prompt, items, 0.9, 0.0, 0.0))
             for pr, its, gain, pan, delay in people:
-                wav = model.sing(pr, its)
+                # each man moves his pitch his own way: no two voices slide,
+                # wobble or fall together, which is what makes a crew sound
+                # like people rather than one voice copied
+                style = LEAD_STYLE if pr is lead_prompt else CREW_STYLE
+                steps = lead_steps if pr is lead_prompt else None  # the lead's words carry the song
+                wav = model.sing(pr, its, rng, style, steps) if human else model.sing(pr, its, steps=steps)
                 rms = float(np.sqrt(np.mean(wav[np.abs(wav) > 0.01] ** 2))) if np.any(np.abs(wav) > 0.01) else 0.0
                 wav = wav * (0.1 / rms if rms > 1e-6 else 1.0)
                 takes = [(wav, pan, delay)]
-                if role == "response":  # each crew voice doubled: a second man a little apart
-                    takes.append((wav, -pan * 0.6, delay + float(rng.uniform(0.018, 0.035))))
                 for w, pn, dl in takes:
                     a = int(round((start + dl) * SR))
                     b = min(total, a + len(w))
@@ -338,6 +495,11 @@ class SoulXCrewBackend(VocalBackend):
         write_audio(path, out, ctx.sample_rate)
         write_audio(ctx.work_dir / "vocals_lead.wav", lead_out, ctx.sample_rate)
         (ctx.work_dir / "vocals_credit.txt").write_text(
-            "Vocals: SoulX-Singer by Soul AI Lab (Apache-2.0), voice prompts sung by Kokoro-82M by hexgrad (Apache-2.0)\n"
+            "Vocals: SoulX-Singer by Soul AI Lab (Apache-2.0), "
+            + (
+                "voices copied from VocalSet by Wilkins, Seetharaman, Wahl and Pardo (CC BY 4.0, https://doi.org/10.5281/zenodo.1442513)\n"
+                if real
+                else "voice prompts sung by Kokoro-82M by hexgrad (Apache-2.0)\n"
+            )
         )
         return path
