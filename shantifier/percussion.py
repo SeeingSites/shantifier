@@ -82,13 +82,16 @@ def _clap(rng: np.random.Generator, sr: int) -> np.ndarray:
 
 
 def render_hits(
-    hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed: int = 11, claps_wav: Path | None = None
+    hits, total_seconds: float, out_wav: Path, sr: int = 44100, seed: int = 11, claps_wav: Path | None = None,
+    crowd: float = 1.0,
 ) -> Path:
     """Write a stereo WAV of the crew's stomps and claps and the bodhran.
 
     ``hits`` is a list of :class:`shantifier.arrange.Hit` (time in seconds).
     With ``claps_wav`` the claps go to that file instead (same scale), so the
     mix can keep them out of the words' way differently from the drums.
+    ``crowd`` multiplies how many people stamp and clap, and with 2 or more a
+    second bodhran player doubles the first.
     """
     rng = np.random.default_rng(seed)
     n = int((total_seconds + 1.0) * sr)
@@ -105,7 +108,8 @@ def render_hits(
         bank = banks.get(h.kind)
         if not bank:
             continue
-        people = 1 if h.kind in ("bodhran", "tip") else max(1, int(h.people))
+        drum = h.kind in ("bodhran", "tip")
+        people = (2 if crowd >= 2 else 1) if drum else max(1, int(round(h.people * crowd)))
         for p in range(people):
             lag = 0.0 if p == 0 else abs(rng.normal(0.0, 0.011))
             start = int((h.time + min(lag, 0.03)) * sr)
@@ -113,7 +117,7 @@ def render_hits(
                 continue
             s = bank[rng.integers(len(bank))]
             g = gains[h.kind] * h.level * rng.uniform(0.6, 1.0) / np.sqrt(people)
-            pan = 0.2 if people == 1 else rng.uniform(-0.75, 0.75)
+            pan = 0.2 if people == 1 else (0.2 - 0.5 * p if drum else rng.uniform(-0.75, 0.75))
             m = min(len(s), n - start)
             dst = claps if h.kind == "clap" else out
             dst[start : start + m, 0] += s[:m] * g * np.sqrt(0.5 * (1 - pan))

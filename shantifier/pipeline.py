@@ -47,6 +47,7 @@ class PipelineOptions:
     vocal_options: dict = field(default_factory=dict)
     vocal_gain_db: float = 0.0
     vocal_reverb: float = 1.0  # how much of the voices' hall: 0 none, 1 the default
+    instruments: bool = False  # the band too; by default only the crew's drums, stamps and claps
     soundfont: str | None = None
     mp3: bool = True
     force: bool = False
@@ -195,11 +196,16 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         is_major_hint=shanty.is_major,
     )
     arrangement.midi.write(str(band_mid))
-    log(f"Band: {', '.join(arrangement.players)}")
-    band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
+    if opts.instruments:
+        log(f"Band: {', '.join(arrangement.players)}")
+        band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
+    else:
+        log("Band: drums only (bodhran, stamps and claps, twice the crew)")
+        band_wav = None
     clap_wav = work / "crew_claps.wav"
     perc_wav = render_hits(
-        arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed, claps_wav=clap_wav
+        arrangement.hits, total_seconds, work / "crew_percussion.wav", SAMPLE_RATE, seed=opts.seed, claps_wav=clap_wav,
+        crowd=1.0 if opts.instruments else 2.0,
     )
 
     # 9. Mix

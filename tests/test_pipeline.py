@@ -71,7 +71,7 @@ def test_stomp_style(demo_song, tmp_path):
 @needs_fluidsynth
 @needs_rubberband
 def test_retime_backend_keeps_the_singer(demo_song, tmp_path):
-    out = _run(demo_song, tmp_path, vocals="retime")
+    out = _run(demo_song, tmp_path, vocals="retime", instruments=True)
     voc, sr = sf.read(tmp_path / "work" / demo_song.name / "vocals_shanty.wav")
     band, _ = sf.read(tmp_path / "work" / demo_song.name / "band.wav")
     assert abs(len(voc) - len(band)) / sr < 3.0
@@ -182,3 +182,11 @@ def test_word_timed_lyrics_follow_the_tune(demo_song, tmp_path):
     from difflib import SequenceMatcher
 
     assert SequenceMatcher(None, sung, expected).ratio() > 0.9
+
+
+@needs_fluidsynth
+def test_drums_only_by_default(demo_song, tmp_path):
+    out = _run(demo_song, tmp_path, vocals="none")
+    assert not (tmp_path / "work" / demo_song.name / "band.wav").exists()
+    x, sr = sf.read(out)
+    assert abs(x).max() > 0.1

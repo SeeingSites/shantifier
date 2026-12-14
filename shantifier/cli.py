@@ -80,11 +80,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps for the crew (default 16; the shantyman sings at 32)")
     g.add_argument("--soulx-prompts", choices=["vocalset", "kokoro"], help="SoulX-Singer: copy real singers from VocalSet (default) or Kokoro voices")
-    g.add_argument("--delivery", choices=["spoken", "sung"], help="SoulX-Singer: lines said over the tune like a shantyman calling them (default), or sung with vibrato")
+    g.add_argument(
+        "--delivery", choices=["chant", "spoken", "sung"],
+        help="SoulX-Singer: a chant, each man on one pitch and every voice doubled (default); lines said over the tune; or sung with vibrato",
+    )
     g.add_argument("--soulx-pitch", choices=["human", "score"], help="SoulX-Singer: a person's pitch curve (default) or level notes")
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
+    g.add_argument("--instruments", action="store_true", help="bring the band back in (default: only the crew's drums, stamps and claps)")
     g.add_argument("--reverb", type=float, default=1.0, help="how much hall on the voices: 0 none, 1 the default, 2 twice as much")
     g.add_argument("--soundfont", help="General MIDI .sf2 soundfont (default: MuseScore General if installed, else FluidR3_GM)")
     g.add_argument("--no-mp3", action="store_true", help="only write the WAV")
@@ -132,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         vocal_gain_db=args.vocal_gain,
         vocal_reverb=args.reverb,
+        instruments=args.instruments,
         soundfont=args.soundfont,
         mp3=not args.no_mp3,
         force=args.force,

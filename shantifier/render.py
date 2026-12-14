@@ -79,6 +79,11 @@ PERC_LEVEL = 1.0
 # The voices' own hall (2.4 s, 35 ms before it starts, so the words come
 # first and the hall after them), as a share of the voices' level.
 VOCAL_HALL = 0.4
+# Drums only (no band): the drums' extra low end and their own hall, and the
+# voices' level against the drums.
+DRUM_THUMP = 0.8
+DRUM_HALL = 0.6
+VOCAL_OVER_DRUMS = 1.4
 
 
 def _envelope(x: np.ndarray, sr: int) -> np.ndarray:
@@ -89,7 +94,7 @@ def _envelope(x: np.ndarray, sr: int) -> np.ndarray:
 
 
 def mix(
-    band_wav: Path,
+    band_wav: Path | None,
     vocal_wav: Path | None,
     out_wav: Path,
     vocal_gain_db: float = 0.0,
@@ -105,9 +110,14 @@ def mix(
     (a short synthetic hall, so the parts sound like they were played
     together), then a gentle bus compressor and a peak limit.
     """
-    band, sr = read_audio(band_wav)
-    band = _stereo(band)
-    stems = [band]
+    # with no band (drums only) the drums set the level everything else sits at
+    sr = 44100
+    if band_wav is not None:
+        band, sr = read_audio(band_wav)
+        band = _stereo(band)
+        stems = [band]
+    else:
+        band, stems = None, []
     perc = voc = claps = None
     if perc_wav is not None and Path(perc_wav).exists():
         perc = _stereo(read_audio(perc_wav, sr=sr)[0])
@@ -119,23 +129,36 @@ def mix(
         voc = _stereo(read_audio(vocal_wav, sr=sr)[0])
         stems.append(voc)
     n = max(len(x) for x in stems) + int(1.5 * sr)
-    band = fit_length(band, n)
-    rb = _rms(band) + 1e-9
+    drums_only = band is None
+    band = fit_length(band, n) if band is not None else np.zeros((n, 2))
     dry = band * 0.9
     wet_send = band * 0.08
+    if drums_only:
+        rb = (_rms(fit_length(perc, n)) if perc is not None else 0.1) + 1e-9
+    else:
+        rb = _rms(band) + 1e-9
     if perc is not None:
         perc = fit_length(perc, n)
         claps = fit_length(claps, n) if claps is not None else np.zeros_like(perc)
         g = PERC_LEVEL * rb / (_rms(perc + claps) + 1e-9)
         perc, claps = perc * g, claps * g
         wet_send = wet_send + (perc + claps) * 0.3
+        if drums_only:
+            # the drums carry the song alone, so they get bigger: more
+            # thump under 150 Hz, and a long hall of their own (a crew
+            # stamping in a ship's hold)
+            from scipy import signal
+
+            sos = signal.butter(2, 150, btype="low", fs=sr, output="sos")
+            perc = perc + DRUM_THUMP * signal.sosfiltfilt(sos, perc, axis=0)
+            dry = dry + room_reverb((perc + claps) * DRUM_HALL, sr, seconds=2.8, seed=7, predelay=0.02)
     if voc is not None:
         voc = fit_length(voc, n)
         # A touch of saturation to glue the voices, then the voices' level
         # against the band, both set from the voices as sung.
         peak = np.abs(voc).max() + 1e-9
         voc = np.tanh(voc * (1.3 / peak)) / np.tanh(1.3) * peak
-        vg = (rb / (_rms(voc) + 1e-9)) * VOCAL_LEVEL * (10 ** (vocal_gain_db / 20))
+        vg = (rb / (_rms(voc) + 1e-9)) * (VOCAL_OVER_DRUMS if drums_only else VOCAL_LEVEL) * (10 ** (vocal_gain_db / 20))
         voc = voc * vg
         lead = None
         if lead_wav is not None and Path(lead_wav).exists():
