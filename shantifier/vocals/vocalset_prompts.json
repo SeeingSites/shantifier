@@ -1,5 +1,5 @@
 {
- "about": "Where each VocalSet singer's first line of 'Row, Row, Row Your Boat' sits in his recording, and the notes he sings, written down by Shantifier (scripts in the README). The recordings are VocalSet by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo (Northwestern University), CC BY 4.0, https://doi.org/10.5281/zenodo.1442513; they are downloaded at install time, not kept here.",
+ "about": "Where each VocalSet singer's 'Row, Row, Row Your Boat' (both lines, about 13 seconds) sits in his recording, and the notes he sings, written down by Shantifier (scripts in the README). The recordings are VocalSet by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo (Northwestern University), CC BY 4.0, https://doi.org/10.5281/zenodo.1442513; they are downloaded at install time, not kept here.",
  "zip": "https://zenodo.org/records/1442513/files/VocalSet11.zip?download=1",
  "singers": {
   "male10": {
@@ -7,7 +7,7 @@
    "member": "FULL/male10/excerpts/straight/m10_row_straight.wav",
    "sha256": "e1b96ac52d9b1a83810b72c58c2d9d11a5848416f7f0a3b74728e1162da27389",
    "start": 0.0,
-   "end": 6.19,
+   "end": 12.67,
    "items": [
     [
      "<SP>",
@@ -76,6 +76,108 @@
      2
     ],
     [
+     "en_M-EH1",
+     0.27,
+     60,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.47,
+     60,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.26,
+     60,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.26,
+     55,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.3,
+     55,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.2,
+     55,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.27,
+     52,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.21,
+     52,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.24,
+     52,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.25,
+     48,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.25,
+     48,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.26,
+     48,
+     2
+    ],
+    [
+     "en_L-AY1-F",
+     0.5,
+     55,
+     2
+    ],
+    [
+     "en_IH1-Z",
+     0.39,
+     53,
+     2
+    ],
+    [
+     "en_B-AH1-T",
+     0.48,
+     52,
+     2
+    ],
+    [
+     "en_AH0",
+     0.27,
+     50,
+     2
+    ],
+    [
+     "en_D-R-IY1-M",
+     1.6,
+     48,
+     2
+    ],
+    [
      "<SP>",
      0.15,
      0,
@@ -88,7 +190,7 @@
    "member": "FULL/male3/excerpts/straight/m3_row_straight.wav",
    "sha256": "458f0867605ed8ecbc1278263512dc43da0e891ee890b2940ae52c60c7392e9c",
    "start": 0.0,
-   "end": 6.6,
+   "end": 13.34,
    "items": [
     [
      "<SP>",
@@ -157,6 +259,114 @@
      2
     ],
     [
+     "en_M-EH1",
+     0.0,
+     60,
+     2
+    ],
+    [
+     "<SP>",
+     0.3,
+     0,
+     1
+    ],
+    [
+     "en_R-AH0",
+     0.4,
+     60,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.49,
+     60,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.3,
+     54,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.24,
+     55,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.27,
+     55,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.29,
+     51,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.24,
+     52,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.26,
+     52,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.31,
+     48,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.25,
+     48,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.29,
+     48,
+     2
+    ],
+    [
+     "en_L-AY1-F",
+     0.56,
+     54,
+     2
+    ],
+    [
+     "en_IH1-Z",
+     0.09,
+     53,
+     2
+    ],
+    [
+     "en_B-AH1-T",
+     0.79,
+     51,
+     2
+    ],
+    [
+     "en_AH0",
+     0.28,
+     50,
+     2
+    ],
+    [
+     "en_D-R-IY1-M",
+     1.38,
+     47,
+     2
+    ],
+    [
      "<SP>",
      0.15,
      0,
@@ -169,7 +379,7 @@
    "member": "FULL/male7/excerpts/straight/m7_row_straight.wav",
    "sha256": "549b9e396c92f1001bc0ec1f93028106d11f3203ffd6c83b282e9bc99afcc4ec",
    "start": 0.0,
-   "end": 6.21,
+   "end": 13.87,
    "items": [
     [
      "<SP>",
@@ -235,6 +445,114 @@
      "en_S-T-R-IY1-M",
      1.26,
      55,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.0,
+     60,
+     2
+    ],
+    [
+     "<SP>",
+     0.37,
+     0,
+     1
+    ],
+    [
+     "en_R-AH0",
+     0.47,
+     60,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.45,
+     60,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.29,
+     55,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.21,
+     55,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.28,
+     55,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.31,
+     52,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.17,
+     52,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.29,
+     52,
+     2
+    ],
+    [
+     "en_M-EH1",
+     0.31,
+     48,
+     2
+    ],
+    [
+     "en_R-AH0",
+     0.19,
+     48,
+     2
+    ],
+    [
+     "en_L-IY0",
+     0.25,
+     48,
+     2
+    ],
+    [
+     "en_L-AY1-F",
+     0.59,
+     55,
+     2
+    ],
+    [
+     "en_IH1-Z",
+     0.26,
+     52,
+     2
+    ],
+    [
+     "en_B-AH1-T",
+     0.57,
+     52,
+     2
+    ],
+    [
+     "en_AH0",
+     0.2,
+     50,
+     2
+    ],
+    [
+     "en_D-R-IY1-M",
+     2.45,
+     48,
      2
     ],
     [

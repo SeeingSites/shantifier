@@ -318,7 +318,7 @@ shantify song.mp3 --vocals soulx
 The voices it copies are real men singing: three singers from
 [VocalSet](https://doi.org/10.5281/zenodo.1442513) (Wilkins, Seetharaman,
 Wahl and Pardo, CC BY 4.0), a bass-baritone for the shantyman and two tenors
-with him in the crew, each singing the first line of "Row, Row, Row Your
+with him in the crew, each singing both lines of "Row, Row, Row Your
 Boat". The install takes just those three recordings out of the dataset's
 zip on Zenodo and checks them against pinned checksums; where they sit in
 each recording and the notes each man sings are written down in
@@ -332,8 +332,10 @@ not go in as flat notes: each voice gets a pitch curve drawn the way a
 person sings, scooping up into a line, sliding between notes, with vibrato
 on held notes, a little wandering and a fall at the end of a line, and each
 man moves differently, so the crew sounds like several people rather than a
-tuned copy. (`--soulx-pitch score` gives the model only the notes; it then
-holds each one dead level, which sounds pitch-corrected.) The shantyman
+tuned copy. The curve drops out on s, t, k, f and the other unvoiced
+sounds, as a real voice does; held through them, the model voices them and
+the words blur. (`--soulx-pitch score` gives the model only the notes; it
+then holds each one dead level, which sounds pitch-corrected.) The shantyman
 sings the verse lines at 32 flow steps for clear words; the crew, one of
 them a third below, answers at `--soulx-steps` (default 16), spread across
 the stereo field. On the sample songs a speech recogniser understood every

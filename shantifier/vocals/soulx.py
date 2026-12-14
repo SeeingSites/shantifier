@@ -8,7 +8,7 @@ and shapes vowels the way a singer does.
 
 The voices it copies are real men from VocalSet (CC BY 4.0): a
 bass-baritone for the shantyman and two tenors with him in the crew, each
-singing the first line of "Row, Row, Row Your Boat". Without those
+singing both lines of "Row, Row, Row Your Boat". Without those
 recordings, Kokoro sings a shanty line ("Way hey and up she rises") for the
 model to copy instead. Each voice follows a pitch curve drawn the way a
 person sings (``human_f0``); given only level notes the model sounds
@@ -178,6 +178,9 @@ class Style:
     late: float = 0.025  # how late the voice settles on the pitch
 
 
+UNVOICED = {"P", "T", "K", "F", "TH", "S", "SH", "HH", "CH"}
+
+
 def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style | None = None, fps: float = SR / HOP) -> np.ndarray:
     """A pitch curve for the score, one value a frame, the way a singer
     moves it rather than a tuner: it slides from note to note, scoops up
@@ -211,7 +214,7 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
         # coming in: a scoop from below after a rest, else a slide from the last note
         start_from = it.pitch - style.scoop * float(rng.uniform(0.6, 1.2)) if from_rest else float(prev.pitch)
         g = style.glide * (1.6 if from_rest else 1.0) * float(rng.uniform(0.8, 1.25))
-        g = min(g, dur * 0.45)
+        g = min(g, dur * 0.3)
         if g > 0:
             x = np.clip((t - style.late * (0 if from_rest else 1)) / g, 0, 1)
             ease = x * x * (3 - 2 * x)
@@ -235,6 +238,25 @@ def human_f0(items: list[Item], mel2note, rng: np.random.Generator, style: Style
             target -= style.fall * float(rng.uniform(0.6, 1.2)) * x**2
         midi[a : a + m] = target
         voiced[a : a + m] = True
+        # no pitch through s, t, k, f...: a real voice stops there, and a
+        # pitch held through them tells the model to voice them, which blurs
+        # the words
+        phones = it.phones[3:].split("-") if it.phones.startswith("en_") else []
+        if it.kind == 2:
+            lead = 0
+            while lead < len(phones) and phones[lead] in UNVOICED:
+                lead += 1
+            if lead:
+                voiced[a : a + min(int(round(0.06 * lead * fps)), int(m * 0.35))] = False
+        last_of_word = nxt is None or nxt.kind != 3 or nxt.phones != it.phones
+        if last_of_word and phones:
+            tail = 0
+            while tail < len(phones) and phones[-1 - tail] in UNVOICED:
+                tail += 1
+            if tail:
+                n_off = min(int(round(0.05 * tail * fps)), int(m * 0.3))
+                if n_off:
+                    voiced[a + m - n_off : a + m] = False
     # slow wander, shared across the line
     if n:
         noise = rng.normal(0, 1, n // 6 + 3)
@@ -361,7 +383,7 @@ def vocalset_installed(root: Path | None = None) -> bool:
 
 
 def vocalset_prompt(name: str, root: Path | None = None) -> tuple[np.ndarray, list[Item]]:
-    """A real man's voice to copy: his first line of "Row, Row, Row Your
+    """A real man's voice to copy: his "Row, Row, Row Your
     Boat" from VocalSet, and the notes he sings in it."""
     import soundfile as sf
     from scipy.signal import resample_poly

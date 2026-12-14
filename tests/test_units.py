@@ -229,3 +229,16 @@ def test_soulx_human_pitch_moves_like_a_singer():
     assert abs(np.median(held) - 53) < 0.3  # on the note
     assert np.std(held) > 0.08  # but not dead level: vibrato and drift
     assert midi[0] < 50  # scoops up into the line
+
+
+def test_soulx_human_pitch_stops_on_unvoiced_consonants():
+    import numpy as np
+
+    from shantifier.vocals import soulx as S
+
+    items = [S.Item("<SP>", 0.2, 0, 1), S.Item("en_S-K-IH1-P", 0.4, 50, 2), S.Item("<SP>", 0.2, 0, 1)]
+    f = S.human_f0(items, np.zeros(40), np.random.default_rng(0))
+    note = f[10:30]
+    assert np.all(note[:3] == 0)  # s, k
+    assert note[-1] == 0  # p
+    assert np.all(note[6:14] > 0)  # the vowel is sung
