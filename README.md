@@ -213,7 +213,7 @@ the published checksums. Nothing is added to this repository.
 ```
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
-         [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB]
+         [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
          [--lead-voice am_onyx] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
@@ -315,12 +315,14 @@ shantify-voice install soulx
 shantify song.mp3 --vocals soulx
 ```
 
-The voices it copies are real men singing: three singers from
+The voices it copies are real men: four from
 [VocalSet](https://doi.org/10.5281/zenodo.1442513) (Wilkins, Seetharaman,
-Wahl and Pardo, CC BY 4.0), a bass-baritone for the shantyman and two tenors
-with him in the crew, each singing both lines of "Row, Row, Row Your
-Boat" and speaking the whole verse. The install takes just those six
-recordings out of the dataset's zip on Zenodo and checks them against
+Wahl and Pardo, CC BY 4.0). Speaking, the shantyman is a bass-baritone and
+the crew is him, a bass and a low-voiced tenor, the three deepest speaking
+voices in the set, each saying the whole of "Row, Row, Row Your Boat".
+Singing, it is the same shantyman with two tenors, each singing both lines
+of it. The install takes just those seven recordings out of the dataset's
+zip on Zenodo and checks them against
 pinned checksums; where they sit in each recording, the notes each man
 sings and the pitch he says each syllable on are written down in
 `shantifier/vocals/vocalset_prompts.json`. Without them (or with
@@ -332,8 +334,15 @@ shantyman calls a line (`--delivery spoken`): the model copies each man's
 speaking voice, the pitch has no vibrato, the tune's leaps are flattened
 toward speech with the voice falling across each line and each syllable,
 and no word is held longer than about half a second (the crew holds a
-little longer). `--delivery sung` gives the sung version below, with the
-singing recordings, held notes and vibrato.
+little longer). Said lines sit where these men speak, around A2 (110 Hz;
+`--voice-center 46`), with a little more chest. `--delivery sung` gives the
+sung version below, with the singing recordings, held notes and vibrato,
+an octave or so higher.
+
+After they are sung the voices get a hall of their own, longer than the
+band's room (2.4 seconds, starting 35 ms after each word so the word comes
+first), so the crew sounds like men heard across a ship's hold rather than
+in a booth: `--reverb 0` leaves it off, `--reverb 2` doubles it.
 
 The score goes in as the song's words in ARPAbet (CMU dictionary), one note
 at a time, with held notes as continuations of their word. The pitch does
@@ -451,7 +460,7 @@ melody still comes through note for note.
   never stored in this repository.
 - Voices for SoulX-Singer: [VocalSet](https://doi.org/10.5281/zenodo.1442513)
   by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, CC BY 4.0.
-  Six recordings are downloaded at install time, never stored here.
+  Seven recordings are downloaded at install time, never stored here.
 - Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
 - The stamping and clapping are synthesised by Shantifier; no samples.
 

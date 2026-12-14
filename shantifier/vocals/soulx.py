@@ -15,8 +15,8 @@ person sings (``human_f0``); given only level notes the model sounds
 pitch-corrected.
 
 Install with ``shantify-voice install soulx`` (the code from GitHub, the
-model weights from Hugging Face, about 2 GB, and six VocalSet recordings
-from Zenodo: three men singing and the same men speaking). It runs on a CPU, slowly: a
+model weights from Hugging Face, about 2 GB, and seven VocalSet recordings
+from Zenodo: three men singing, and the three deepest speaking voices). It runs on a CPU, slowly: a
 three-minute song takes tens of minutes. Options: ``soulx_steps`` (flow
 steps for the crew, default 16; the shantyman sings at ``soulx_lead_steps``, 32), ``crew_size`` (SoulX voices in
 the crew, default 3), ``soulx_prompts`` (vocalset or kokoro), ``soulx_pitch``

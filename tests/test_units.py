@@ -262,3 +262,24 @@ def test_soulx_spoken_lines_let_go_of_long_notes_without_vibrato():
     f = S.human_f0(short, np.zeros(110), np.random.default_rng(0), S.SPOKEN_LEAD)
     sung = S.human_f0(items, np.zeros(110), np.random.default_rng(0), S.LEAD_STYLE)
     assert (f > 0).sum() < (sung > 0).sum()  # words let go, not held
+
+
+def test_soulx_spoken_voices_are_all_written_down():
+    from shantifier.vocals import soulx as S
+
+    spoken = S.vocalset_spec()["spoken"]
+    assert S.VOCALSET_LEAD in spoken
+    assert all(v in spoken for v in S.VOCALSET_SPOKEN_CREW)
+    assert all(len(s["sha256"]) == 64 and s["items"] for s in spoken.values())
+
+
+def test_room_reverb_waits_for_its_predelay():
+    import numpy as np
+
+    from shantifier.render import room_reverb
+
+    x = np.zeros((48000, 2), dtype=np.float32)
+    x[0] = 1.0
+    y = room_reverb(x, 48000, seconds=2.4, seed=5, predelay=0.035)
+    assert np.abs(y[: int(0.034 * 48000)]).max() < 1e-6
+    assert np.abs(y[int(0.04 * 48000) :]).max() > 0
