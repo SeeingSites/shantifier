@@ -22,7 +22,7 @@ def _run(demo, tmp_path, **kw):
 
 @needs_fluidsynth
 def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
-    out = _run(demo_song, tmp_path)
+    out = _run(demo_song, tmp_path, transform=TransformOptions(style="6/8"))
     audio, sr = sf.read(out)
     assert sr == 44100 and 30 < len(audio) / sr < 80
     assert 0.5 < abs(audio).max() <= 1.0
@@ -32,6 +32,7 @@ def test_instrumental_shanty_end_to_end(demo_song, tmp_path):
     assert abs(analysis["tempo"] - 112) < 3
     assert analysis["tonic"] == 0 and analysis["is_major"]  # C major
     assert plan["mode"] in ("mixolydian", "keep") and plan["style"] == "6/8"
+    assert plan["band"] == "jig"  # a major song asked for in 6/8
     tag_phrases = {p["index"] for p in plan["phrases"] if p["refrain"]}
     song_notes = [n for n in plan["melody"] if n["phrase"] not in tag_phrases]
     assert 80 <= len(song_notes) <= 100  # the tune has 88 notes (a few rushed words get their own)
@@ -144,7 +145,7 @@ def test_minor_song_stays_minor(make_song, tmp_path):
 
 @needs_fluidsynth
 def test_pickup_note_lands_before_the_bar_line(make_song, tmp_path):
-    plan, _ = _plan(make_song(pickup=True, hard=True), tmp_path)
+    plan, _ = _plan(make_song(pickup=True, hard=True), tmp_path, transform=TransformOptions(style="6/8"))
     first, second = plan["melody"][0], plan["melody"][1]
     assert second["beat"] % 2 == 0  # the line proper starts on a 6/8 downbeat
     assert abs((second["beat"] - first["beat"]) - 1 / 3) < 1e-6  # one eighth of pickup
@@ -152,7 +153,7 @@ def test_pickup_note_lands_before_the_bar_line(make_song, tmp_path):
 
 @needs_fluidsynth
 def test_waltz_regroups_into_six_eight(make_song, tmp_path):
-    plan, an = _plan(make_song(meter=3, bpm=100, transpose=2), tmp_path)
+    plan, an = _plan(make_song(meter=3, bpm=100, transpose=2), tmp_path, transform=TransformOptions(style="6/8"))
     assert an["beats_per_bar"] == 3
     assert plan["style"] == "6/8"
     # Each two-bar 3/4 line becomes two 6/8 bars, starting on a downbeat.
@@ -163,6 +164,12 @@ def test_waltz_regroups_into_six_eight(make_song, tmp_path):
     spans = sorted((p["start_beat"], p["end_beat"]) for p in plan["phrases"])
     assert all(b0 >= a1 - 1e-6 for (_, a1), (b0, _) in zip(spans, spans[1:]))
     assert 84 <= plan["bpm"] <= 90  # three quarter beats per two shanty beats, kept singable
+
+
+@needs_fluidsynth
+def test_a_song_in_three_becomes_a_sea_waltz(make_song, tmp_path):
+    plan, _ = _plan(make_song(meter=3, bpm=100, transpose=2), tmp_path)
+    assert plan["band"] == "waltz" and plan["style"] == "3/4" and plan["beats_per_bar"] == 3
 
 
 @needs_fluidsynth

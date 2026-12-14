@@ -55,7 +55,8 @@ FILLER = Syllable(["l"], "ɑː", [])
 
 # Male speakers in Kokoro v1.0. The first is the shantyman.
 LEAD_VOICE = "am_onyx"
-CREW_VOICES = ["am_michael", "bm_george", "am_fenrir", "bm_lewis", "am_eric", "am_adam", "bm_daniel", "am_liam", "am_echo"]
+# The first four hold a tune best when sung; the crew always has them.
+CREW_VOICES = ["am_eric", "am_liam", "am_fenrir", "am_michael", "bm_george", "bm_daniel", "am_echo"]
 
 
 def kokoro_dir() -> Path:
@@ -233,6 +234,12 @@ class KokoroSinger:
         self.vocab = _tokenizer().vocab
         self.text = KokoroText()
         self.space = self.vocab[" "]
+        # Kokoro takes the pitch curve only as a hint (it was trained on
+        # speech), so its vowels drift off the note and a line sounds spoken.
+        # WORLD puts each vowel back on its note (see repitch()).
+        self.use_world = os.environ.get("SHANTIFIER_KOKORO_REPITCH", "1") != "0" and _has_world()
+        if not self.use_world and os.environ.get("SHANTIFIER_KOKORO_REPITCH", "1") != "0":
+            log("pyworld is not installed: the voices will drift off their notes (pip install 'shantifier[voice]')")
 
     def style(self, voice: str, n_tokens: int) -> np.ndarray:
         names = voice.split("+")
@@ -278,12 +285,16 @@ class KokoroSinger:
         total = int(durs.sum())
         start = t0 - lead_in * FRAME
         f0, sung = self._f0(seg, tokens, durs, start, total, singer)
+        self._last = (f0, sung)  # the planned pitch and vowel frames, for measuring
         # The model's own loudness curve fades over a long phrase, as speech
         # does; a singer holds the tone, so lift the vowels to an even level.
         pred_n = np.asarray(self._run(ids, style, durs, f0)[3]).reshape(-1)[: len(f0)]
         energy = self._energy(pred_n, sung)
         audio = np.asarray(self._run(ids, style, durs, f0, energy)[0]).reshape(-1)
-        return audio.astype(np.float32), start + singer.delay
+        if self.use_world:
+            audio = repitch(audio, f0, sung, SR, period_doubling=0.35 * singer.grit)
+        audio = hold_level(audio.astype(np.float32), sung)
+        return audio, start + singer.delay
 
     max_hold = int(os.environ.get("SHANTIFIER_KOKORO_HOLD", "12"))
     # Half a second of silence before each phrase: with less, the model
@@ -348,6 +359,14 @@ class KokoroSinger:
                 idx += 1
             want_on.append(w)
             want_coda.append(c)
+        # The consonants before a note are sung at the end of the note before
+        # it; on short notes they used to eat most of it, and the pitch went
+        # with them. They take at most half of that note (squeezed, not dropped).
+        for s in range(1, len(spans)):
+            room = 0.5 * max(0.0, spans[s - 1].end - spans[s - 1].start)
+            need = sum(want_on[s])
+            if need > room and need > 0:
+                want_on[s] = [x * max(room, 0.03 * len(want_on[s])) / need for x in want_on[s]]
         ends: list[float] = []
         t0 = spans[0].start - sum(want_on[0]) - 0.05
         cursor = t0
@@ -447,21 +466,30 @@ def harmony_segment(seg: Segment, tonic: int, scale: tuple[int, ...]) -> Segment
 
 
 def crew_for(n: int, rng: np.random.Generator, harmony: bool = True) -> list[Singer]:
-    voices = CREW_VOICES[:]
-    rng.shuffle(voices)
+    """The crew: most of them on the tune, so it carries; one on the harmony
+    a third below, a little quieter; one an octave down, the deep voice under
+    a crew. The voices that hold a tune best come first."""
+    steady, rest = CREW_VOICES[:4], CREW_VOICES[4:]
+    rng.shuffle(steady)
+    rng.shuffle(rest)
+    voices = steady + rest
     crew = []
     for k in range(n):
+        harm = harmony and n >= 3 and k == 1
+        low = n >= 4 and k == 2
         crew.append(
             Singer(
                 voice=voices[k % len(voices)],
-                # About a third take the harmony a third below. Timing stays
-                # within about 35 ms: a looser crew smears the words.
-                harmony=harmony and k % 3 == 1,
-                detune_cents=float(rng.uniform(-12, 12)),
-                delay=float(rng.uniform(0.0, 0.035)),
-                gain=float(rng.uniform(0.75, 1.0)),
+                harmony=harm,
+                octave=-12 if low else 0,
+                detune_cents=float(rng.uniform(-10, 10)),
+                # Men singing together come in a little apart (10 to 35 ms;
+                # more and the consonants blur).
+                delay=float(rng.uniform(0.01, 0.035)),
+                gain=float(rng.uniform(0.8, 1.0)) * (10 ** (-4 / 20) if harm else 10 ** (-6 / 20) if low else 1.0),
                 pan=float(np.clip((k - (n - 1) / 2) / max(1, n / 2), -0.9, 0.9)),
                 seed=int(rng.integers(1 << 30)),
+                grit=0.25,
             )
         )
     return crew
@@ -472,8 +500,8 @@ class KokoroCrewBackend(VocalBackend):
 
     Options: ``lead_voice`` (Kokoro speaker for the shantyman; ``a+b`` blends
     two), ``crew_size`` (singers on the crew lines; default 6),
-    ``voice_center`` (MIDI note the tune is moved near by octaves; default 52,
-    E3), ``grit`` (the shantyman's rasp, 0..1; default 0.4), ``seed``.
+    ``voice_center`` (MIDI note the tune is moved near by octaves; default 54,
+    F#3), ``grit`` (the shantyman's rasp, 0..1; default 0.6), ``seed``.
     """
 
     name = "kokoro"
@@ -486,7 +514,7 @@ class KokoroCrewBackend(VocalBackend):
         singer = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
         lead_voice = opts.get("lead_voice") or LEAD_VOICE
         crew_n = int(opts.get("crew_size") or 6)
-        center = float(opts.get("voice_center") or 52)
+        center = float(opts.get("voice_center") or 54)
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         transpose = choose_transpose(ctx.shanty, center)
         segs = plan_segments(ctx.shanty, singer.text, transpose)
@@ -497,7 +525,7 @@ class KokoroCrewBackend(VocalBackend):
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)
         lead_out = np.zeros((total, 2), dtype=np.float32)
-        grit = float(opts["grit"]) if opts.get("grit") is not None else 0.4
+        grit = float(opts["grit"]) if opts.get("grit") is not None else 0.6
         lead = Singer(voice=lead_voice, grit=grit, seed=1)
         for k, seg in enumerate(segs):
             if seg.role != "response":
@@ -547,10 +575,123 @@ class KokoroCrewBackend(VocalBackend):
         return path
 
 
+def hold_level(audio: np.ndarray, sung: np.ndarray, min_hold: float = 0.45, limit_db: float = 8.0) -> np.ndarray:
+    """Keep a held vowel at one loudness: the model still lets a long vowel
+    fade or swell (it was trained on speech). ``sung`` marks the vowel frames
+    (evenly spread over ``audio``); each run of them longer than ``min_hold``
+    seconds is evened out to its median loudness, by at most ``limit_db``."""
+    if not len(audio) or not sung.any():
+        return audio
+    from scipy.ndimage import uniform_filter1d
+
+    per = len(audio) / len(sung)
+    env = np.sqrt(np.maximum(uniform_filter1d(audio.astype(np.float64) ** 2, max(1, int(0.03 * SR))), 0.0)) + 1e-9
+    gain = np.ones(len(audio))
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], sung.astype(int), [0]])))
+    lim = 10 ** (limit_db / 20)
+    for a, b in zip(edges[::2], edges[1::2]):
+        s, e = int(a * per), min(len(audio), int(b * per))
+        if e - s < min_hold * SR:
+            continue
+        target = float(np.median(env[s:e]))
+        g = np.clip(target / env[s:e], 1 / lim, lim)
+        ramp = min(int(0.04 * SR), (e - s) // 4)
+        fade = np.ones(e - s)
+        fade[:ramp] = np.linspace(0, 1, ramp)
+        fade[e - s - ramp :] = np.linspace(1, 0, ramp)
+        gain[s:e] = 1 + (g - 1) * fade
+    gain = uniform_filter1d(gain, max(1, int(0.05 * SR)))
+    return (audio * gain).astype(np.float32)
+
+
+def _has_world() -> bool:
+    try:
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import pyworld  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def repitch(audio: np.ndarray, f0: np.ndarray, sung: np.ndarray, sr: int, period_doubling: float = 0.0) -> np.ndarray:
+    """Put the sung vowels on their notes with the WORLD vocoder (pyworld,
+    MIT; WORLD, modified BSD): analyse the voice, replace its pitch with the
+    planned curve ``f0`` (Hz, 0 where unvoiced, evenly spread over the audio)
+    wherever a vowel is sung or the voice is voiced, keep it voiced through
+    the vowels, and resynthesise. Consonants keep their own sound.
+
+    ``period_doubling`` (0..1) adds a subharmonic rattle to the vowels: every
+    other glottal pulse a little weaker, the sound of a rough, strained voice.
+    """
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        import pyworld as pw
+
+    if not len(audio) or not sung.any():
+        return audio
+    x = audio.astype(np.float64)
+    period = 5.0
+    a_f0, t = pw.dio(x, sr, frame_period=period, f0_floor=50.0, f0_ceil=600.0)
+    a_f0 = pw.stonemask(x, a_f0, t, sr)
+    # The planned curve and the vowel marks, at WORLD's frame times.
+    pos = np.clip(t * sr / len(x) * len(f0), 0, len(f0) - 1).astype(int)
+    want = f0[pos]
+    vowel = sung[pos] & (want > 0)
+    # Where the tracker lost the pitch inside a vowel, analyse the envelope
+    # at the planned pitch: with none, the old harmonics stay in it and
+    # fight the new pitch.
+    a_f0 = np.where(vowel & (a_f0 <= 0), want, a_f0)
+    sp = pw.cheaptrick(x, a_f0, t, sr)
+    ap = pw.d4c(x, a_f0, t, sr)
+    out_f0 = np.where(vowel, want, a_f0)
+    # Through a vowel the voice stays voiced: less noise in the harmonics.
+    ap = ap.copy()
+    ap[vowel] = np.minimum(ap[vowel], 0.25 + 0.5 * ap[vowel] ** 2)
+    y = pw.synthesize(out_f0, sp, ap, sr, frame_period=period)[: len(x)]
+    if len(y) < len(x):
+        y = np.pad(y, (0, len(x) - len(y)))
+    if period_doubling > 0:
+        y = _period_doubling(y, out_f0, vowel, period, sr, period_doubling)
+    # Only the vowels come from WORLD: consonants keep Kokoro's own sound
+    # (resynthesised, they lose their edge and the words get harder to
+    # hear). 20 ms crossfades at each join; each vowel at the model's level.
+    from scipy.ndimage import uniform_filter1d
+
+    hop = period / 1000 * sr
+    m = vowel[np.clip((np.arange(len(x)) / hop).astype(int), 0, len(vowel) - 1)].astype(np.float64)
+    m = uniform_filter1d(m, max(1, int(0.02 * sr)))
+    win = max(1, int(0.03 * sr))
+    e0 = np.sqrt(np.maximum(uniform_filter1d(x**2, win), 0.0)) + 1e-9
+    e1 = np.sqrt(np.maximum(uniform_filter1d(y**2, win), 0.0)) + 1e-9
+    y = y * np.clip(e0 / e1, 0.25, 4.0)
+    return (x * (1 - m) + y * m).astype(np.float32)
+
+
+def _period_doubling(y: np.ndarray, f0: np.ndarray, vowel: np.ndarray, period: float, sr: int, amount: float) -> np.ndarray:
+    """Every other cycle of the voice a little quieter: a subharmonic at half
+    the pitch, which the ear hears as a rough, gravelly voice."""
+    hop = period / 1000 * sr
+    idx = np.arange(len(y))
+    fr = np.clip((idx / hop).astype(int), 0, len(f0) - 1)
+    hz = np.where(f0[fr] > 0, f0[fr], 0.0)
+    phase = np.cumsum(hz / sr) * np.pi  # half the voice's own rate
+    on = vowel[fr].astype(np.float64)
+    from scipy.ndimage import uniform_filter1d
+
+    on = uniform_filter1d(on, max(1, int(0.03 * sr)))
+    return y * (1.0 - amount * on * (1.0 + np.cos(phase)) / 2)
+
+
 def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarray:
     """A shantyman's rasp: drive the voice into soft clipping, lift the 2-4
-    kHz edge, add a fast irregular flutter in loudness (roughness) and a
-    little breath noise that follows the voice.
+    kHz edge, and make the tone itself rough rather than breathy: an
+    irregular buzz in loudness at 70-120 Hz (the rattle of a strained or
+    gravelly voice), a slower 25-60 Hz flutter, and only a trace of breath.
 
     Kokoro's voices are clean newsreader voices; a work-song lead is chesty
     and rough. ``amount`` 0..1 (0.4 by default via the ``grit`` option).
@@ -566,15 +707,19 @@ def roughen(wav: np.ndarray, sr: int, amount: float, seed: int = 0) -> np.ndarra
     sat = np.tanh(x * drive) / np.tanh(drive)
     win = max(1, int(0.02 * sr))
     env = np.sqrt(np.convolve(x**2, np.ones(win) / win, mode="same"))
-    breath = signal.sosfilt(signal.butter(2, [1500, 6000], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
-    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.15 * amount
+    # A trace of breath, kept below the voice's own upper partials (more reads as hiss).
+    breath = signal.sosfilt(signal.butter(2, [1000, 3500], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+    breath *= env / (np.sqrt(np.mean((breath * env) ** 2)) + 1e-9) * np.sqrt(np.mean(sat**2)) * 0.03 * amount
     edge = signal.sosfilt(signal.butter(2, [2000, 4000], btype="band", fs=sr, output="sos"), sat)
     y = (1 - 0.7 * amount) * x + 0.7 * amount * sat + 0.6 * amount * edge
-    # Roughness: a fast, irregular flutter in loudness (25-60 Hz), which the
-    # ear hears as a gravelly voice rather than as hiss.
-    flutter = signal.sosfiltfilt(signal.butter(2, [25, 60], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
-    flutter /= np.sqrt(np.mean(flutter**2)) + 1e-9
-    y = y * (1.0 + 0.35 * amount * np.clip(flutter, -2.5, 2.5)) + breath
+
+    def band_noise(lo, hi):
+        z = signal.sosfiltfilt(signal.butter(2, [lo, hi], btype="band", fs=sr, output="sos"), rng.standard_normal(len(x)))
+        return np.clip(z / (np.sqrt(np.mean(z**2)) + 1e-9), -2.5, 2.5)
+
+    # Roughness: loudness rattling irregularly at 70-120 Hz (about a third
+    # deep at the default grit) over a slower 25-60 Hz flutter.
+    y = y * (1.0 + 0.8 * amount * 0.5 * band_noise(70, 120)) * (1.0 + 0.3 * amount * band_noise(25, 60)) + breath
     return (y * peak / (np.max(np.abs(y)) + 1e-9)).astype(np.float32)
 
 

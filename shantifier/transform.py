@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .band import BANDS, band_for_style, choose_band
 from .lyrics import line_roles
 from .types import Analysis, LyricLine, Note, Phrase, ScoreNote, Shanty
 
@@ -49,11 +50,12 @@ MODE_CHORDS = {
 
 @dataclass
 class TransformOptions:
-    style: str = "6/8"  # "6/8" (swinging) or "4/4" (stomp)
+    style: str = "auto"  # "auto" (the band's own meter), "6/8" (swinging) or "4/4" (stomp)
+    band: str | None = None  # a band from band.py; None = chosen from the song (or the style)
     mode: str = "auto"  # auto | dorian | aeolian | mixolydian | keep
     bpm: float | None = None  # output tempo; None = derived from the song
     min_bpm: float = 84.0
-    max_bpm: float | None = None  # default: 112 for 6/8 (a walking jig), 120 for 4/4
+    max_bpm: float | None = None  # default: the band's own top tempo
     intro_beats: int = 8  # four 6/8 bars or two 4/4 bars: stomps, then the band
     outro_bars: int = 2
     syllable_melody: bool = True  # with timed lyrics, give every syllable its own note
@@ -132,11 +134,34 @@ def swing(x: float) -> float:
     return k + g
 
 
-def choose_bpm(tempo: float, opts: TransformOptions, style: str = "6/8") -> float:
+def choose_bpm(tempo: float, opts: TransformOptions, style: str = "6/8", top: float | None = None) -> float:
     if opts.bpm:
         return float(opts.bpm)
-    top = opts.max_bpm or (112.0 if style == "6/8" else 120.0)
+    top = opts.max_bpm or top or (112.0 if style == "6/8" else 120.0)
     return float(min(max(tempo, opts.min_bpm), top))
+
+
+def sung_density(analysis: Analysis) -> float:
+    """Sung notes per second over the stretch that has singing: how wordy the song is."""
+    notes = analysis.notes
+    if len(notes) < 2:
+        return 0.0
+    span = max(n.end for n in notes) - min(n.start for n in notes)
+    return len(notes) / span if span > 0 else 0.0
+
+
+def pick_band(analysis: Analysis, opts: TransformOptions) -> str:
+    """The band for this song: the one asked for, else one suited to the
+    style asked for, else one suited to the song itself."""
+    if opts.band:
+        if opts.band not in BANDS:
+            raise ValueError(f"Unknown band {opts.band!r}; use one of {', '.join(BANDS)}")
+        return opts.band
+    if opts.style == "auto":
+        return choose_band(analysis.tempo, analysis.is_major, analysis.beats_per_bar, sung_density(analysis))
+    if analysis.beats_per_bar == 3 and opts.style == "4/4":
+        return "waltz"
+    return band_for_style(opts.style, analysis.is_major)
 
 
 def settle_key(analysis: Analysis) -> tuple[int, bool]:
@@ -190,9 +215,14 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
         from dataclasses import replace as _replace
 
         analysis = _replace(analysis, tonic=tonic, is_major=is_major)
-    style = opts.style
-    if style not in ("6/8", "4/4"):
-        raise ValueError(f"Unknown style {style!r}; use 6/8 or 4/4")
+    if opts.style not in ("auto", "6/8", "4/4"):
+        raise ValueError(f"Unknown style {opts.style!r}; use auto, 6/8 or 4/4")
+    band = pick_band(analysis, opts)
+    style = BANDS[band].meter
+    if style == "3/4":
+        if analysis.beats_per_bar != 3:
+            raise ValueError("The waltz band needs a song in 3/4 time")
+        style = "4/4"  # a song in three keeps its three beats a bar (see below)
     mode = resolve_mode(opts.mode, analysis.is_major, analysis.notes, analysis.tonic)
     pmap = pitch_mapper(analysis.tonic, analysis.is_major, mode)
     grid = BeatGrid(analysis.beat_times)
@@ -211,7 +241,9 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
     step = 1.0 / subdivision  # one eighth note in output beats
     fine = step / 2  # sixteenth
     # Regrouping 3/4 into 6/8 puts three original beats into two shanty beats.
-    bpm = choose_bpm(analysis.tempo * (2.0 / 3.0 if meter == 3 and style == "6/8" else 1.0), opts, style)
+    bpm = choose_bpm(
+        analysis.tempo * (2.0 / 3.0 if meter == 3 and style == "6/8" else 1.0), opts, style, BANDS[band].max_bpm
+    )
     phase = analysis.downbeat_phase
 
     src = sorted(analysis.notes, key=lambda n: n.start)
@@ -293,6 +325,7 @@ def build_shanty(analysis: Analysis, lines: list[LyricLine], opts: TransformOpti
         total_beats=float(total),
         time_map=time_map,
         is_major=analysis.is_major,
+        band=band,
     )
     if opts.shanty_form:
         from .form import shape

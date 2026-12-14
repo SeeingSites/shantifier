@@ -42,10 +42,11 @@ from .lyrics import hook_index, similar
 from .transform import MODE_CHORDS, chord_set, count_syllables, voice_chord
 from .types import Phrase, ScoreNote, Shanty
 
-# The crew's answer fits in two bars of 6/8 (one of 4/4): up to nine
+# The crew's answer fits in two bars: up to nine
 # syllables, the last held to the end.
 _MAX_ANSWER = 9
-_TAG_BARS = {"6/8": 2, "4/4": 1, "3/4": 2}
+SOLO_SECONDS = 10.0
+_TAG_BARS = {"6/8": 2, "4/4": 2, "3/4": 2}
 
 SCALES = {
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -110,6 +111,12 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     # end of the shantyman's line instead.
     hook = hook_index([p.text for p in phrases])
     fixed = _answer(tidied[hook], phrases[hook].text, step) if hook >= 0 else None
+    if fixed is None and tags:
+        # No line comes back whole, but a shanty's crew sings one refrain the
+        # whole way through: the end of the line that shares the most words
+        # with the others ("when we get scared to live" / "...to love"), else
+        # the song's first line, which is often its title.
+        fixed = _refrain(phrases, tidied, step)
 
     # 2. Pack them, with crew answers after pairs of shantyman lines.
     melody: list[ScoreNote] = []
@@ -122,6 +129,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     # Four bars of 6/8 (two of 4/4): calls and their answer fill whole
     # four-bar phrases, so the answer comes back at a steady distance.
     unit = 4 if bpb < 4 else 2
+    grid = 0.5 if bpb == 4 else 1  # where a line may start, in bars
 
     def add_tag(bar: int, answer) -> int:
         idx = len(new_phrases)
@@ -151,9 +159,11 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # pickup can come in over it, instead of waiting a whole bar.
         held = melody[-1] if melody else None
         slack = max(0.0, held.length - 2 * step) if held is not None else 0.0
+        # In 4/4 a line may come in on the third beat, half a bar after the
+        # last one ended, instead of always waiting for the next bar line.
         bar = cursor
         while bar * bpb + first < prev_end - slack - 1e-6:
-            bar += 1
+            bar += grid
         if held is not None and bar * bpb + first < held.beat + held.length:
             held.length = bar * bpb + first - held.beat
             new_phrases[-1].end_beat = min(new_phrases[-1].end_beat, bar * bpb + first)
@@ -168,13 +178,13 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         if 1e-6 < spill <= bpb / 2 and tail.beat + tail.length == last and tail.length - spill >= 2 * step:
             tail.length -= spill
             last -= spill
-        line_bars = max(1, int(math.ceil((last - 1e-6) / bpb)) - bar)
+        first_bar = int(math.floor(bar + 1e-6))
         new_phrases.append(
             Phrase(index=idx, start_beat=placed[0].beat, end_beat=last, role=p.role, text=p.text, line=p.line)
         )
-        blocks.append((bar, line_bars, "line"))
+        blocks.append((first_bar, max(1, int(math.ceil((last - 1e-6) / bpb)) - first_bar), "line"))
         prev_end = last
-        cursor = bar + line_bars
+        cursor = max(bar + grid, math.ceil((last - 1e-6) / (grid * bpb)) * grid)
         answered = False
         sung += placed
         sung_text.append(p.text)
@@ -184,7 +194,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         sung, sung_text = [], []
         nxt = lines[k + 1][0].role if k + 1 < len(lines) else None
         if p.role == "response":
-            cursor = block + even(cursor - block)
+            cursor = block + even(math.ceil(cursor - block - 1e-6))
             block, calls = cursor, 0
             continue
         calls += 1
@@ -192,19 +202,49 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # The crew answers every second line (a couplet), or a line of four
         # bars or more, or the last line; never just before the chorus comes
         # in, and never while the sentence runs on into the next line.
-        long_line = cursor - block >= unit
-        go_on = nxt is not None and calls < 6 and _continues(whole, lines[k + 1][1], lines[k + 1][0].text)
-        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None)):
+        long_line = cursor - block >= (unit if bpb < 4 else 3)
+        # The crew never breaks into a sentence (only a runaway one, past
+        # sixteen bars, as a last resort)...
+        # A shantyman sings alone for ten seconds or so before the crew comes
+        # back in; past that the crew answers at the next line's end.
+        alone = (cursor - block) * bpb * 60.0 / s.bpm
+        # "maybe you hate me | but you..." is one thought: a short line isn't
+        # answered just before the "but" that finishes it.
+        short_but = (
+            nxt == "call"
+            and len(whole_text.split()) <= 5
+            and _first_word(lines[k + 1][0].text) in _CLAUSES
+            and whole_text.rstrip()[-1:] not in ".!?;:"
+        )
+        go_on = (
+            nxt is not None
+            and cursor - block < 4 * unit
+            and alone < SOLO_SECONDS
+            and (_continues(whole, lines[k + 1][1], lines[k + 1][0].text) or short_but)
+        )
+        # Look ahead: if the next sentence would carry the shantyman past those
+        # eight bars, the crew answers now, at this sentence's end, rather
+        # than breaking into the next one.
+        # Likewise inside a sentence too long to finish in those bars: the
+        # crew comes in where a new clause starts ("...somebody's suit |
+        # because there's no risk"), not wherever the eight bars run out.
+        worded = len(whole_text.split()) >= 3
+        ahead = cursor - block + (_sentence_bars(lines, k + 1, bpb) if nxt == "call" else 0)
+        if go_on and not short_but and worded and ahead > 2 * unit and _first_word(lines[k + 1][0].text) in _CLAUSES:
+            go_on = False
+        crowded = not go_on and worded and nxt == "call" and ahead > 2 * unit
+        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None or crowded)):
             if nxt == "response" or not tags:
-                cursor = block + even(cursor - block)
+                cursor = block + even(math.ceil(cursor - block - 1e-6))
                 block, calls = cursor, 0
             continue
         answer = fixed or _answer(whole, whole_text, step)
         if answer is None:
             continue
-        end = block + unit * int(math.ceil((cursor + tag_bars - block) / unit))
-        if end - (cursor + tag_bars) > 1:
-            end = block + even(cursor + tag_bars - block)  # don't leave the crew waiting two bars
+        whole_bar = int(math.ceil(cursor - 1e-6))  # the answer starts on a bar line
+        end = block + unit * int(math.ceil((whole_bar + tag_bars - block) / unit))
+        if end - (whole_bar + tag_bars) > 1:
+            end = block + even(whole_bar + tag_bars - block)  # don't leave the crew waiting two bars
         at = end - tag_bars
         # Fill the wait for the answer by holding the line's last note on
         # (up to a bar); any rest of it is the band's.
@@ -220,9 +260,9 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         # Finish on the crew's answer over the home chord.
         answer = fixed or (_answer(*last_call, step) if last_call else None)
         if answer is not None:
-            bar = max(cursor, int(math.ceil((prev_end - 1e-6) / bpb)))
+            bar = max(int(math.ceil(cursor - 1e-6)), int(math.ceil((prev_end - 1e-6) / bpb)))
             cursor = add_tag(bar, answer)
-    end_bar = max(cursor, int(math.ceil(max(n.beat + n.length for n in melody) / bpb - 1e-6)))
+    end_bar = max(int(math.ceil(cursor - 1e-6)), int(math.ceil(max(n.beat + n.length for n in melody) / bpb - 1e-6)))
     total_bars = end_bar + 2  # a held last chord and the final stomp
 
     s.melody = melody
@@ -239,6 +279,35 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     return s
 
 
+def _refrain(phrases: list[Phrase], tidied: list[list[ScoreNote]], step: float):
+    """The crew's refrain for a song that repeats no whole line."""
+    def words(text: str) -> list[str]:
+        return [w.strip(",.!?;:").lower() for w in text.split()]
+
+    texts = [words(p.text) for p in phrases]
+    best, best_score = None, 0
+    for i, ws in enumerate(texts):
+        if phrases[i].role != "call":
+            continue
+        grams = {tuple(ws[a:b]) for a in range(len(ws)) for b in range(a + 2, min(len(ws), a + 5) + 1)}
+        sc = 0
+        for g in grams:
+            content = sum(1 for w in g if w not in _LINKS)
+            if content < 2:
+                continue
+            others = sum(1 for j, o in enumerate(texts) if j != i and any(tuple(o[a : a + len(g)]) == g for a in range(len(o))))
+            if others:
+                sc = max(sc, content * (others + 1))
+        if sc > best_score:
+            best, best_score = i, sc
+    order = ([best] if best is not None else []) + [i for i, p in enumerate(phrases) if p.role == "call"]
+    for i in order:
+        ans = _answer(tidied[i], phrases[i].text, step)
+        if ans is not None and sum(count_syllables(w) for w, *_ in ans if w) >= 4:
+            return ans
+    return None
+
+
 def _span(notes: list[ScoreNote]) -> float:
     return max(n.beat + n.length for n in notes) - min(n.beat for n in notes)
 
@@ -253,9 +322,14 @@ _LINKS = set(
 
 
 # Words a line starts with when it finishes the line before ("out of this
-# habit | of falling"); not "and" or "but", which start a new clause.
+# habit | of falling", "you weren't there | cause I..."); not "and" or "but",
+# which start a new clause.
+# A singer who leaves less than this between two lines is still in one sentence.
+RUN_ON_GAP = 0.3
+
 _RUNS_ON = set(
     "of to for with from in on at by into onto than that which who whom whose is are was were be been "
+    "cause 'cause because cuz "
     "will would can could should must gonna gotta wanna".split()
 )
 
@@ -269,11 +343,39 @@ _OPEN_ENDS = set(
 )
 
 
+# Words that start a new clause: a crew can come in before one without
+# cutting the sentence's sense.
+_CLAUSES = set("because cause 'cause cuz when while if so and but".split())
+
+
+def _first_word(text: str) -> str:
+    return (text.split() or [""])[0].strip(",.!?;:").lower()
+
+
+def _sentence_bars(lines, j: int, bpb: int) -> int:
+    """Bars the sentence starting at lyric line ``j`` takes: that line and
+    every line it runs on into."""
+    bars = 0
+    while j < len(lines):
+        q, ns, more = lines[j]
+        end = max(n.beat + n.length for n in ns)
+        n_bars = max(1, int(math.ceil((end - 1e-6) / bpb)))
+        if n_bars > 1 and end - (n_bars - 1) * bpb <= bpb / 2:
+            n_bars -= 1  # a last note spilling up to half a bar over is cut back (see above)
+        bars += n_bars
+        if j + 1 >= len(lines) or lines[j + 1][0].role != "call":
+            break
+        if not more and not _continues(ns, lines[j + 1][1], lines[j + 1][0].text):
+            break
+        j += 1
+    return bars
+
+
 def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bool:
     """The next lyric line carries on this one's sentence: this line has no
     closing punctuation and the next begins with a linking word or is a
     short object ("all your lies"), this one ends on a word no sentence ends on, or the
-    singer ran straight on into it (under an eighth of a second between)."""
+    singer ran on into it with hardly a breath (under 0.3 s between)."""
     last = next((n.word for n in reversed(line) if n.word), "").rstrip()
     if last[-1:] in ".!?;:":
         return False
@@ -285,7 +387,7 @@ def _continues(line: list[ScoreNote], nxt: list[ScoreNote], nxt_text: str) -> bo
         return True
     ends = [n.src_end for n in line if n.src_end > 0]
     starts = [n.src_start for n in nxt if n.src_start > 0]
-    return bool(ends and starts) and 0 <= min(starts) - max(ends) < 0.12
+    return bool(ends and starts) and 0 <= min(starts) - max(ends) < RUN_ON_GAP
 
 
 def _split_call(p: Phrase, notes: list[ScoreNote], bpb: int, step: float) -> list[tuple[Phrase, list[ScoreNote]]]:
@@ -479,6 +581,8 @@ def _answer(notes: list[ScoreNote], text: str, step: float) -> list[tuple[str, i
     if not starts:
         return None
     words = text.split()
+    if sum(1 for n in notes if n.word) < 3:
+        return None  # "oh" is no answer: the crew answers a line with more in it
 
     def breath(i: int) -> bool:
         """A phrase can start here: the line's start, after a rest, or after a comma."""
@@ -561,7 +665,7 @@ def _answer_rhythm(count: int, style: str) -> list[tuple[float, float]]:
     or even halves (4/4), then into three eighths (6/8). Always ``count``
     onsets (up to the eighths before the last beat)."""
     total = _TAG_BARS.get(style, 2) * {"6/8": 2, "4/4": 4, "3/4": 3}.get(style, 2)
-    last = min(3.0, total - 1.0)
+    last = total - 1.0
     if count <= int(last) + 1:
         return [(float(b), 1.0) for b in range(count - 1)] + [(float(count - 1), total - (count - 1.0))]
     splits = [(2 / 3, 1 / 3), (1 / 3, 1 / 3, 1 / 3)] if style == "6/8" else [(0.5, 0.5)]
@@ -598,15 +702,20 @@ def tag_notes(answer, style: str, tonic: int, scale: tuple[int, ...], phrase: in
     total = _TAG_BARS.get(style, 2) * {"6/8": 2, "4/4": 4, "3/4": 3}.get(style, 2)
     onsets = [x[2] for x in answer]
     last = onsets[-1] if onsets else 0.0
-    if last > 3.0 + 1e-6:
-        f = 3.0 / last
+    room = total - 1.0  # the last note starts by the last beat
+    if last > room + 1e-6:
+        f = room / last
         q = []
         for o in onsets:
             v = round(o * f / step) * step
             q.append(max(v, q[-1] + step) if q else v)
-        onsets = q if q[-1] <= 3.0 + 1e-6 else [b for b, _ in _answer_rhythm(len(answer), style)]
+        onsets = q if q[-1] <= room + 1e-6 else [b for b, _ in _answer_rhythm(len(answer), style)]
     elif len(answer) > 1 and last < 1.0:
         onsets = [b for b, _ in _answer_rhythm(len(answer), style)]  # too cramped to sing as it was
+    elif len(answer) > 1 and style == "4/4" and last <= total / 2 - 1.0 + 1e-6:
+        # A hook that fits in one bar of four is sung at half speed across
+        # both, the way a crew drags out "way, hey, and up she rises".
+        onsets = [o * 2 for o in onsets]
     if len(onsets) < len(answer):  # more notes than the bars hold: keep every word
         answer = [x for k, x in enumerate(answer) if x[0] or k == 0]  # held notes go first
         onsets = [b for b, _ in _answer_rhythm(len(answer), style)]

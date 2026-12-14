@@ -98,7 +98,7 @@ class Phrase:
 class Shanty:
     """The finished arrangement plan, independent of how it is rendered."""
 
-    style: str  # "6/8", "4/4", or "3/4" (stomp style on a waltz-time song)
+    style: str  # meter: "6/8", "4/4", or "3/4"
     mode: str  # "dorian", "aeolian", "keep"
     tonic: int
     bpm: float  # output tempo, beats (dotted quarters in 6/8) per minute
@@ -112,6 +112,7 @@ class Shanty:
     # Map of original seconds -> output seconds, for re-timing audio.
     time_map: list[tuple[float, float]] = field(default_factory=list)
     is_major: bool = True  # the song's key (after settling major vs relative minor)
+    band: str = ""  # which shanty band plays it (see band.py); "" = chosen from the style
 
     def beat_to_seconds(self, beat: float) -> float:
         return beat * 60.0 / self.bpm

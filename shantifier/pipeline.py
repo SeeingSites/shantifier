@@ -126,7 +126,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     (work / "shanty.json").write_text(json.dumps(asdict(shanty), indent=1))
     spb = 60.0 / shanty.bpm
     log(
-        f"Shanty plan: {shanty.style}, {analysis_mod.pc_name(shanty.tonic)} {shanty.mode}, "
+        f"Shanty plan: {shanty.band} band in {shanty.style}, {analysis_mod.pc_name(shanty.tonic)} {shanty.mode}, "
         f"{shanty.bpm:.0f} BPM, {len(shanty.phrases)} phrases "
         f"({sum(p.role == 'response' for p in shanty.phrases)} for the crew)"
     )
@@ -194,6 +194,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         is_major_hint=shanty.is_major,
     )
     arrangement.midi.write(str(band_mid))
+    log(f"Band: {', '.join(arrangement.players)}")
     band_wav = render_midi(band_mid, work / "band.wav", find_soundfont(opts.soundfont), SAMPLE_RATE)
     clap_wav = work / "crew_claps.wav"
     perc_wav = render_hits(

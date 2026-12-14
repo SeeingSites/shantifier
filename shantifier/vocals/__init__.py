@@ -13,6 +13,8 @@ Built-in backends:
 * ``diffsinger`` - a local DiffSinger voicebank sings the lyrics: one voice
                 for the shantyman, stacked voices for the crew (free, no
                 account; install a voice with ``shantify-voice install chiaki``).
+* ``soulx``   - SoulX-Singer, a singing model, takes on synthetic voices
+                and sings the shantyman and crew (``shantify-voice install soulx``).
 * ``command`` - run any external program (a local singing synthesizer, or a
                 script that calls a cloud API) through a command template.
 
@@ -30,6 +32,7 @@ from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
 from .kokoro import KokoroCrewBackend, kokoro_installed
 from .retime import RetimeBackend
+from .soulx import SoulXCrewBackend, soulx_ready
 
 BACKENDS: dict[str, type[VocalBackend]] = {
     "none": InstrumentalBackend,
@@ -39,12 +42,16 @@ BACKENDS: dict[str, type[VocalBackend]] = {
     "diffsinger": DiffSingerBackend,
     "kokoro": KokoroCrewBackend,
     "crew": KokoroCrewBackend,
+    "soulx": SoulXCrewBackend,
 }
 
 
 def default_backend_name() -> str:
-    """``auto``: the built-in Kokoro crew when its model is installed, else instrumental."""
-    return "kokoro" if kokoro_installed() else "none"
+    """``auto``: SoulX-Singer when it is installed (it needs Kokoro too, for
+    its voice prompts), else the Kokoro crew, else instrumental."""
+    if not kokoro_installed():
+        return "none"
+    return "soulx" if soulx_ready() else "kokoro"
 
 
 def get_backend(name: str, **options) -> VocalBackend:

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .band import BANDS
 from .transform import TransformOptions
 
 
@@ -24,7 +25,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="recompute every stage, ignoring the cache")
 
     g = p.add_argument_group("shanty style")
-    g.add_argument("--style", choices=["6/8", "4/4"], default="6/8", help="swinging 6/8 or stompy 4/4")
+    g.add_argument(
+        "--style",
+        choices=["auto", "6/8", "4/4"],
+        default="auto",
+        help="meter: auto (whatever suits the band), swinging 6/8 or marching 4/4",
+    )
+    g.add_argument(
+        "--band",
+        choices=list(BANDS),
+        default=None,
+        help="which shanty band plays (default: chosen from the song's tempo, key and feel): "
+        + "; ".join(f"{k}: {b.blurb}" for k, b in BANDS.items()),
+    )
     g.add_argument(
         "--mode",
         choices=["auto", "dorian", "aeolian", "mixolydian", "keep"],
@@ -46,24 +59,28 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--vocals",
         default="auto",
-        help="who sings: auto (the built-in Kokoro crew; its voice model, about 350 MB, is downloaded on "
+        help="who sings: auto (SoulX-Singer when installed, else the built-in Kokoro crew, whose model, about 350 MB, is downloaded on "
         "first use; instrumental if that fails), "
         "kokoro (a shantyman and a crew of male voices sing the lyrics), none (instrumental), "
+        "soulx (the same crew sung by the SoulX-Singer singing model; shantify-voice install soulx), "
         "diffsinger (a DiffSinger voicebank), retime (the original singer moved onto the shanty groove), "
         "command (external program), or module.path:ClassName",
     )
     g.add_argument(
         "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
     )
-    g.add_argument("--lead-voice", help="kokoro: speaker for the shantyman (default am_onyx; a+b blends two)")
-    g.add_argument("--grit", type=float, help="kokoro: how rough the shantyman sounds, 0 (clean) to 1 (default 0.4)")
+    g.add_argument("--lead-voice", help="kokoro, and soulx with --soulx-prompts kokoro: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
+    g.add_argument("--grit", type=float, help="kokoro and soulx: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
     g.add_argument("--vocoder", type=Path, help="DiffSinger vocoder folder, if the voicebank's isn't found")
     g.add_argument("--voice-depth", type=float, default=0.8, help="DiffSinger: how deep the timbre is pushed, 0 to 1")
     g.add_argument("--crew-size", type=int, help="voices singing the crew lines (default: 6 for kokoro, 4 for diffsinger)")
     g.add_argument(
-        "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 52 for kokoro, 55 for diffsinger)"
+        "--voice-center", type=float, help="MIDI note the tune is moved near by octaves (default: 54 for kokoro, 55 for diffsinger)"
     )
+    g.add_argument("--soulx-steps", type=int, help="SoulX-Singer: flow steps for the crew (default 16; the shantyman sings at 32)")
+    g.add_argument("--soulx-prompts", choices=["vocalset", "kokoro"], help="SoulX-Singer: copy real singers from VocalSet (default) or Kokoro voices")
+    g.add_argument("--soulx-pitch", choices=["human", "score"], help="SoulX-Singer: a person's pitch curve (default) or level notes")
     g.add_argument("--ds-steps", type=int, default=20, help="DiffSinger: diffusion steps (more is slower, smoother)")
     g.add_argument("--vocal-cmd", help="command template for --vocals command, e.g. 'mysinger {midi} {notes} {out}'")
     g.add_argument("--vocal-gain", type=float, default=0.0, help="vocal level in dB relative to the band")
@@ -92,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         no_lyrics=args.no_lyrics,
         whisper_model=args.whisper_model,
         language=args.language,
-        transform=TransformOptions(style=args.style, mode=args.mode, bpm=args.tempo),
+        transform=TransformOptions(style=args.style, band=args.band, mode=args.mode, bpm=args.tempo),
         vocals=args.vocals,
         fetch_voice=not args.no_voice_download,
         vocal_cmd=args.vocal_cmd,
@@ -105,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
             "lead_voice": args.lead_voice,
             "grit": args.grit,
             "steps": args.ds_steps,
+            "soulx_steps": args.soulx_steps,
+            "soulx_prompts": args.soulx_prompts,
+            "soulx_pitch": args.soulx_pitch,
             "seed": args.seed,
         },
         vocal_gain_db=args.vocal_gain,
