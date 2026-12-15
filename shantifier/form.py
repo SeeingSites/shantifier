@@ -41,6 +41,7 @@ from dataclasses import replace
 from .lyrics import hook_index, similar
 from .transform import MODE_CHORDS, chord_set, count_syllables, voice_chord
 from .types import Phrase, ScoreNote, Shanty
+from .util import log
 
 # The crew's answer fits in two bars: up to nine
 # syllables, the last held to the end.
@@ -62,6 +63,10 @@ def _scale(shanty: Shanty, is_major: bool) -> tuple[int, ...]:
     return SCALES[shanty.mode]
 
 
+DENSE = 0.8  # syllables per eighth past which a song counts as wordy (rap)
+MIN_SYLLABLE_SECONDS = 0.13  # a sixteenth shorter than this is too fast to say
+
+
 def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     """Return a copy of ``shanty`` laid out in shanty form (see module doc)."""
     s = deepcopy(shanty)
@@ -76,6 +81,16 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     if not phrases:
         return s
 
+    # A wordy song (rap) sings more syllables than there are eighths: there a
+    # syllable may take a sixteenth, as long as that is still sayable, and
+    # the shantyman sings longer before the crew answers. Otherwise the shanty
+    # came out two or three times the song's length.
+    rate = _syllables_per_step(by_phrase, step)
+    dense = rate > DENSE
+    syl_step = step / 2 if dense and (step / 2) * 60.0 / s.bpm >= MIN_SYLLABLE_SECONDS else step
+    if dense:
+        log(f"A wordy song ({rate:.1f} syllables an eighth): longer calls between the crew's answers")
+
     # 1. Tidy each line on its own (beats relative to the line's anchor bar).
     # A line split into two calls is one lyric line: ``more`` marks every
     # part but its last, so no answer comes between them.
@@ -83,7 +98,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     hooks: list[tuple[str, list[ScoreNote]]] = []
     tidied: list[list[ScoreNote]] = []
     for p in phrases:
-        notes = _despike(_tidy(by_phrase[p.index], bpb, step, max_hold), s.tonic, scale)
+        notes = _despike(_tidy(by_phrase[p.index], bpb, step, max_hold, syl_step), s.tonic, scale)
         notes = _give_tune(notes, s.tonic, scale, p.role)
         if p.role == "response" and p.text:
             for text, tune in hooks:
@@ -130,6 +145,8 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
     # four-bar phrases, so the answer comes back at a steady distance.
     unit = 4 if bpb < 4 else 2
     grid = 0.5 if bpb == 4 else 1  # where a line may start, in bars
+    if dense and bpb == 4:
+        grid = 0.25  # a rapper comes straight back in, on the next beat
 
     def add_tag(bar: int, answer) -> int:
         idx = len(new_phrases)
@@ -233,7 +250,7 @@ def shape(shanty: Shanty, is_major: bool, tags: bool = True) -> Shanty:
         if go_on and not short_but and worded and ahead > 2 * unit and _first_word(lines[k + 1][0].text) in _CLAUSES:
             go_on = False
         crowded = not go_on and worded and nxt == "call" and ahead > 2 * unit
-        if not (tags and nxt != "response" and not go_on and (calls >= 2 or long_line or nxt is None or crowded)):
+        if not (tags and nxt != "response" and not go_on and (calls >= 2 and (not dense or cursor - block >= 2 * unit) or long_line or nxt is None or crowded)):
             if nxt == "response" or not tags:
                 cursor = block + even(math.ceil(cursor - block - 1e-6))
                 block, calls = cursor, 0
@@ -430,8 +447,25 @@ def _rewords(tune: list[ScoreNote], notes: list[ScoreNote]) -> list[ScoreNote] |
     return [replace(n, word=next(it)) if n.word else replace(n) for n in tune]
 
 
-def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> list[ScoreNote]:
-    """One line's notes, cleaned up, with beats relative to its anchor bar line."""
+def _syllables_per_step(by_phrase: dict[int, list[ScoreNote]], step: float) -> float:
+    """How many syllables the singer fits in an eighth, line by line (median)."""
+    rates = []
+    for ns in by_phrase.values():
+        words = [n.word for n in ns if n.word]
+        if len(words) < 3:
+            continue
+        span = max(ns[-1].beat + ns[-1].length - ns[0].beat, 0.5)
+        syl = sum(max(1, count_syllables(w)) for text in words for w in text.split())
+        rates.append(syl * step / span)
+    return float(sorted(rates)[len(rates) // 2]) if rates else 0.0
+
+
+def _tidy(
+    notes: list[ScoreNote], bpb: int, step: float, max_hold: float, syl_step: float | None = None
+) -> list[ScoreNote]:
+    """One line's notes, cleaned up, with beats relative to its anchor bar line.
+    ``syl_step`` is the shortest a syllable may be (an eighth unless the song is wordy)."""
+    syl_step = step if syl_step is None else syl_step
     ns = [replace(n) for n in sorted(notes, key=lambda n: n.beat)]
     # Give every syllable at least an eighth: split notes that carry several
     # words (or a word's several syllables) and push the rest of the line on.
@@ -442,9 +476,9 @@ def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> lis
         syl = sum(count_syllables(w) for w in (n.word or "").split()) if n.word else 1
         syl = max(1, syl)
         if n.word and syl > 1:
-            need = syl * step
+            need = syl * syl_step
             if n.length < need - 1e-6:
-                extra = math.ceil((need - n.length) / step - 1e-6) * step
+                extra = math.ceil((need - n.length) / syl_step - 1e-6) * syl_step
                 shift += extra
                 n.length += extra
             if len(n.word.split()) == 1:
@@ -455,7 +489,7 @@ def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> lis
             each = [max(1, count_syllables(w)) for w in words]
             t = n.beat
             for j, (w, c) in enumerate(zip(words, each)):
-                length = c * step if j < len(words) - 1 else n.beat + n.length - t
+                length = c * syl_step if j < len(words) - 1 else n.beat + n.length - t
                 out.append(replace(n, beat=t, length=length, word=w))
                 t += length
             continue
@@ -463,18 +497,18 @@ def _tidy(notes: list[ScoreNote], bpb: int, step: float, max_hold: float) -> lis
     ns = out
     # Snap back onto the grid (splitting can leave odd lengths) and cap holds.
     for n in ns:
-        n.beat = round(n.beat / (step / 2)) * (step / 2)
-        n.length = max(step / 2, min(n.length, max_hold))
+        n.beat = round(n.beat / (syl_step / 2)) * (syl_step / 2)
+        n.length = max(syl_step / 2, min(n.length, max_hold))
     for a, b in zip(ns, ns[1:]):
-        a.length = max(step / 2, min(a.length, b.beat - a.beat))
+        a.length = max(syl_step / 2, min(a.length, b.beat - a.beat))
     # A sung word needs at least an eighth (a sixteenth swallows it): take
     # the time from a long next note, or push the rest of the line on.
     for i, a in enumerate(ns):
-        if not a.word or a.length >= step - 1e-6:
+        if not a.word or a.length >= syl_step - 1e-6:
             continue
-        d = step - a.length
-        a.length = step
-        if i + 1 < len(ns) and ns[i + 1].length - d >= step - 1e-6:
+        d = syl_step - a.length
+        a.length = syl_step
+        if i + 1 < len(ns) and ns[i + 1].length - d >= syl_step - 1e-6:
             ns[i + 1].beat += d
             ns[i + 1].length -= d
         else:

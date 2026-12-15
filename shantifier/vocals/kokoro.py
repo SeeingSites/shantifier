@@ -118,11 +118,24 @@ def _tokenizer():
     return Tokenizer()
 
 
+# Everyday sung words the phonemizer gets wrong ("I'ma" as "I mah", "'em" as "M").
+_SAY = {
+    "i'ma": "ˈaɪmə",
+    "imma": "ˈɪmə",
+    "em": "əm",
+    "tryna": "tɹˈaɪnə",
+    "ya'll": "jˈɔːl",
+    "yall": "jˈɔːl",
+}
+
+
 @lru_cache(maxsize=4096)
 def word_ipa(word: str, lang: str = "en-us") -> str:
     w = clean_word(word)
     if not w:
         return ""
+    if w in _SAY:
+        return _SAY[w]
     tk = _tokenizer()
     ipa = tk.phonemize(w, lang).strip()
     return "".join(ch for ch in ipa if ch in tk.vocab and ch != " ")

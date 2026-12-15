@@ -5,17 +5,19 @@ Each line is spoken the way Kokoro says it as plain speech, with its own
 stresses, rises and falls, and only two things changed: every word starts
 on its beat (from :func:`soulx.steady_cadence`), stretched or squeezed a
 little to fit, with the rest of the beat a pause; and the voice's own
-intonation is narrowed toward one pitch, moved down to about 95 Hz
-where the man speaks higher, so the line is said flat and steady, the way a shantyman calls,
+intonation is narrowed toward one pitch, moved down to about 165 Hz for
+the women (95 Hz for the men) where the voice speaks higher, so the line is
+said flat and steady, the way a shanty is called,
 without being put on a note. Nothing is pitch-corrected afterwards.
 
-Every voice is double-tracked: the same man said twice, one take to the
-left of where he stands and one to the right. Kokoro gives the same audio
-for the same input, so the second take is his voice blended a quarter with
+Every voice is double-tracked: the same person said twice, one take to the
+left of where they stand and one to the right. Kokoro gives the same audio
+for the same input, so the second take is their voice blended a quarter with
 a neighbouring voice, with its own timing and intonation, which makes it a
 second performance rather than a copy (a copy would phase).
 
-Options: ``lead_voice`` (default ``am_onyx``), ``chant_voices`` (the
+Options: ``voices`` (``women``, the default, or ``men``), ``lead_voice``
+(default ``af_kore``; ``am_onyx`` for the men), ``chant_voices`` (the
 crew, comma separated), ``flatten`` (0 keeps Kokoro's intonation, 1 is dead
 level; default 0.5), ``chant_shift`` (most semitones a voice is moved down;
 default 4), ``seed``.
@@ -33,10 +35,31 @@ from .base import VocalBackend, VocalContext
 from .kokoro import FRAME, SR, KokoroSinger, _to_rate, word_ipa
 from .soulx import steady_cadence
 
-LEAD = "am_onyx"  # the deepest of Kokoro's men (speaks around 90 Hz)
-CREW = ["bm_lewis", "am_echo", "am_michael"]  # the next deepest (105-115 Hz)
-# the voice each man's second take is blended with
-NEIGHBOUR = {"am_onyx": "am_echo", "bm_lewis": "am_onyx", "am_echo": "bm_lewis", "am_michael": "am_liam"}
+# Who chants: a shantywoman and her crew by default, or men (--voices men).
+# The lead is the lowest of each set; the crew the next lowest. Each voice's
+# intonation is narrowed toward a home pitch (moved down where she or he
+# speaks higher, never up).
+VOICE_SETS = {
+    # Kokoro's women speak around 150-220 Hz: af_kore 149, af_sky 162,
+    # af_river 174, bf_emma 186 (the whispery af_nicole is left out)
+    "women": {"lead": "af_kore", "crew": ["bf_emma", "af_river", "af_sky"], "home_hz": 165.0},
+    # its men 90-150 Hz: am_onyx 90, bm_lewis 105, am_echo 107, am_michael 115
+    "men": {"lead": "am_onyx", "crew": ["bm_lewis", "am_echo", "am_michael"], "home_hz": 95.0},
+}
+DEFAULT_VOICES = "women"
+LEAD = VOICE_SETS[DEFAULT_VOICES]["lead"]
+CREW = VOICE_SETS[DEFAULT_VOICES]["crew"]
+# the voice each person's second take is blended with
+NEIGHBOUR = {
+    "am_onyx": "am_echo",
+    "bm_lewis": "am_onyx",
+    "am_echo": "bm_lewis",
+    "am_michael": "am_liam",
+    "af_kore": "af_sky",
+    "bf_emma": "bf_isabella",
+    "af_river": "af_aoede",
+    "af_sky": "af_kore",
+}
 SPREAD = 0.6  # each take sits this far left and right of the man
 
 
@@ -145,8 +168,10 @@ class SpokenChantBackend(VocalBackend):
         opts = {**ctx.options, **self.options}
         kokoro = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
         line = SpokenLine(kokoro)
-        lead = opts.get("lead_voice") or LEAD
-        crew = [v for v in (opts.get("chant_voices") or ",".join(CREW)).split(",") if v]
+        vs = VOICE_SETS.get(str(opts.get("voices") or DEFAULT_VOICES), VOICE_SETS[DEFAULT_VOICES])
+        lead = opts.get("lead_voice") or vs["lead"]
+        crew = [v for v in (opts.get("chant_voices") or ",".join(vs["crew"])).split(",") if v]
+        home_hz = float(opts.get("home_hz") or vs["home_hz"])
         crew_n = int(opts.get("crew_size") or len(crew))
         crew = (crew * 3)[: max(1, min(crew_n, 6))]
         flatten = float(opts.get("flatten") if opts.get("flatten") is not None else 0.5)
@@ -154,7 +179,7 @@ class SpokenChantBackend(VocalBackend):
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         shanty = ctx.shanty
         spb = 60.0 / shanty.bpm
-        log(f"Chanting in speaking voices: shantyman {lead}, crew {', '.join(crew)}")
+        log(f"Chanting in speaking voices: lead {lead}, crew {', '.join(crew)}")
 
         by_phrase: dict[int, list] = {}
         for n in sorted(shanty.melody, key=lambda n: n.beat):
@@ -203,10 +228,11 @@ class SpokenChantBackend(VocalBackend):
                     people.append((lead, 0.0))
             n_people = len(people)
             for v, pan in people:
-                other = NEIGHBOUR.get(v, "am_adam" if v != "am_adam" else "am_eric")
+                spare = ("af_heart", "af_bella") if v[1:2] == "f" else ("am_adam", "am_eric")
+                other = NEIGHBOUR.get(v, spare[0] if v != spare[0] else spare[1])
                 takes = [(v, -SPREAD, 0.0), (f"{v}+{v}+{v}+{other}", SPREAD, 0.012)]
                 for voice, side, jit in takes:
-                    wav, start = line.say(words, onsets, end, voice, rng, flatten, shift, jitter=jit)
+                    wav, start = line.say(words, onsets, end, voice, rng, flatten, shift, jitter=jit, home_hz=home_hz)
                     rms = float(np.sqrt(np.mean(wav[np.abs(wav) > 0.01] ** 2))) if np.any(np.abs(wav) > 0.01) else 0.0
                     wav = wav * (0.1 / rms if rms > 1e-6 else 1.0)
                     g = np.sqrt(2) / np.sqrt(n_people * 2) * (1.0 if n_people == 1 else n_people**0.12)

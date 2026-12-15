@@ -307,3 +307,37 @@ def test_steady_cadence_puts_a_line_on_an_even_pulse_and_keeps_where_it_starts()
     # a line too long for its room goes to a faster pulse rather than running on
     crowded, _ = steady_cadence([[N(beat=0.0 + 0.5 * i, length=0.5) for i in range(8)], [N(beat=5.0, length=1.0)]], sub=2)
     assert crowded[-1][0] + 0.5 <= 4.5 + 1e-6
+
+
+def test_whisper_contractions_split_in_two_are_joined():
+    from shantifier.lyrics import _CONTRACTION_GAP, join_contractions
+    from shantifier.types import Word
+
+    words = [Word("Y", 0, 1), Word("'all're", 1, 2), Word("'cause", 2, 3), Word("we", 3, 4), Word("'re", 4, 5)]
+    assert [w.text for w in join_contractions(words)] == ["Y'all're", "'cause", "we're"]
+    assert _CONTRACTION_GAP.sub(r"\1'", "Y 'all're gonna, 'cause we 're here") == "Y'all're gonna, 'cause we're here"
+
+
+def test_wordy_lines_may_take_a_sixteenth_a_syllable():
+    from shantifier.form import _syllables_per_step, _tidy
+    from shantifier.types import ScoreNote
+
+    # eight syllables sung in two beats: four an eighth's worth of time
+    line = [ScoreNote(beat=0.25 * i, length=0.25, pitch=60, velocity=80, phrase=0, word=w)
+            for i, w in enumerate("we got kids here who can't write and".split())]
+    assert _syllables_per_step({0: line}, 0.5) > 0.8
+    slow = _tidy(line, 4, 0.5, 2.0)
+    fast = _tidy(line, 4, 0.5, 2.0, syl_step=0.25)
+    end = lambda ns: max(n.beat + n.length for n in ns)  # noqa: E731
+    assert end(fast) < end(slow)
+    assert end(fast) <= 2.0 + 1e-6
+
+
+def test_the_chant_is_women_by_default_and_men_on_request():
+    from shantifier.cli import build_parser
+    from shantifier.vocals.speakchant import DEFAULT_VOICES, VOICE_SETS
+
+    assert DEFAULT_VOICES == "women" and VOICE_SETS["women"]["lead"].startswith(("af_", "bf_"))
+    assert all(v[1] == "m" for v in [VOICE_SETS["men"]["lead"], *VOICE_SETS["men"]["crew"]])
+    assert build_parser().parse_args(["x.wav"]).voices == "women"
+    assert build_parser().parse_args(["x.wav", "--voices", "men"]).voices == "men"

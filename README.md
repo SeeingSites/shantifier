@@ -219,7 +219,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
          [--vocals auto|speak|soulx|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
          [--delivery chant|spoken|sung] [--instruments]
-         [--lead-voice am_onyx] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
+         [--voices women|men] [--lead-voice af_kore] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model large-v3-turbo] [--language en] [--demucs-model htdemucs]
@@ -251,7 +251,7 @@ account.
 | `--vocals` | What you hear |
 | --- | --- |
 | `auto` (default) | `speak`, or `none` if no voice can be installed. |
-| `speak` | The shantyman and crew chant the words in natural speaking voices (Kokoro's deepest men), said in rhythm on the shanty's beat rather than sung. See [A spoken chant](#a-spoken-chant). Fast: a few minutes for a song on a CPU. |
+| `speak` | The lead and crew chant the words in natural speaking voices (Kokoro's women, or men with `--voices men`), said in rhythm on the shanty's beat rather than sung. See [A spoken chant](#a-spoken-chant). Fast: a few minutes for a song on a CPU. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
 | `soulx` | The same shantyman and crew, sung by [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer), a real singing model: held notes, slides and sung vowels instead of a speaking voice made to sing. Slower (several seconds of work per second sung on a CPU) and a 2.8 GB download; see [SoulX-Singer](#soulx-singer). |
 | `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |
@@ -261,22 +261,32 @@ account.
 
 ### A spoken chant
 
-`--vocals speak` (the default) has Kokoro's male voices say the lines the
-way they would speak them, with their own stresses and rises and falls, and
-changes only two things. Each word starts on its beat of a steady shanty
+`--vocals speak` (the default) has Kokoro's speaking voices say the lines
+the way they would speak them, with their own stresses and rises and falls,
+and changes only two things. Each word starts on its beat of a steady shanty
 pulse (a line still starts where the song's did), drawn out or squeezed to
 fit, with the rest of the beat a pause; and the voice's intonation is
-narrowed by half toward one pitch, about 95 Hz, so the line is called flat
-and steady without being put on a note. Nothing is pitch-corrected
-afterwards, which is what keeps it sounding like a man rather than a tuned
-voice. The shantyman is Kokoro's deepest voice (`am_onyx`) and the crew the
-next three deepest (`bm_lewis`, `am_echo`, `am_michael`). Every man is
-double-tracked: said twice, one take to his left and one to his right, the
-second blended a quarter with a neighbouring voice so it is a second
-performance rather than a copy. The voices get half the usual hall, since a
-hall's tail fills the pauses between said words and blurs them. On Bad Side
-a speech recogniser understood all but about 5% of the words in the full
-mix. `--lead-voice`, `--crew-size` and `--reverb` work as elsewhere.
+narrowed by half toward one pitch, so the line is called flat and steady
+without being put on a note. Nothing is pitch-corrected afterwards, which is
+what keeps it sounding like a person rather than a tuned voice.
+
+`--voices women` (the default) has a shantywoman lead, Kokoro's lowest
+woman (`af_kore`), and a crew of the next three (`bf_emma`, `af_river`,
+`af_sky`), their intonation narrowed toward about 165 Hz. `--voices men`
+has the deepest man (`am_onyx`) lead a crew of the next three deepest
+(`bm_lewis`, `am_echo`, `am_michael`), narrowed toward about 95 Hz.
+Every voice is double-tracked: said twice, one take to the left of where
+the singer stands and one to the right, the second blended a quarter with a
+neighbouring voice so it is a second performance rather than a copy. The
+voices get half the usual hall, since a hall's tail fills the pauses between
+said words and blurs them. On Bad Side a speech recogniser understood all
+but about 5% of the words in the full mix, with either set.
+`--lead-voice`, `--crew-size` and `--reverb` work as elsewhere.
+
+A wordy song (rap) is laid out tighter: a syllable may take a sixteenth
+where that is still sayable, lines may come straight back in on the next
+beat, and the crew answers after four bars of calls rather than every two
+lines, so the shanty doesn't run two or three times the song's length.
 
 ### How Kokoro sings
 

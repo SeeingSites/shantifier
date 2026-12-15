@@ -69,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument(
         "--no-voice-download", action="store_true", help="with --vocals auto, don't download the voice model if it's missing"
     )
+    g.add_argument(
+        "--voices",
+        choices=["women", "men"],
+        default="women",
+        help="speak: who chants, a shantywoman and women's crew (default) or a shantyman and men",
+    )
     g.add_argument("--lead-voice", help="kokoro, and soulx with --soulx-prompts kokoro: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
     g.add_argument("--grit", type=float, help="kokoro and soulx: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
     g.add_argument("--voicebank", type=Path, help="DiffSinger voicebank folder (default: the one shantify-voice installed)")
@@ -126,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
             "crew_size": args.crew_size,
             "voice_center": args.voice_center,
             "lead_voice": args.lead_voice,
+            "voices": args.voices,
             "grit": args.grit,
             "steps": args.ds_steps,
             "soulx_steps": args.soulx_steps,

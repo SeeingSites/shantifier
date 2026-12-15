@@ -42,22 +42,44 @@ def transcribe(vocals_wav: Path, model_size: str = "large-v3-turbo", language: s
         # no speech filter: it is trained on talking and cuts out sung words
         vad_filter=False,
         condition_on_previous_text=False,
+        # one careful pass, no random retries: with them the same song came
+        # out different on every run, and a rap lost half its words on some
+        temperature=0.0,
     )
     lines: list[LyricLine] = []
     for seg in segments:
         # without the filter, skip what Whisper itself thinks is not speech
         if getattr(seg, "no_speech_prob", 0.0) > 0.6 and getattr(seg, "avg_logprob", 0.0) < -0.8:
             continue
-        words = [
-            Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
-            for w in (seg.words or [])
-            if w.word.strip()
-        ]
-        text = seg.text.strip()
+        words = join_contractions(
+            [
+                Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
+                for w in (seg.words or [])
+                if w.word.strip()
+            ]
+        )
+        text = _CONTRACTION_GAP.sub(r"\1'", seg.text.strip())
         if not text:
             continue
         lines.append(LyricLine(text=text, start=float(seg.start), end=float(seg.end), words=words))
     return split_long_lines(lines)
+
+
+# Whisper sometimes splits a contraction in two ("Y 'all're", "we 're"),
+# and the voice then says "why all".
+_ENDINGS = ("'all", "'ll", "'re", "'s", "'d", "'ve", "'m", "'t")
+_CONTRACTION_GAP = re.compile(r"(\w) '(?=(?:all|ll|re|s|d|ve|m|t)\b)")
+
+
+def join_contractions(words: list[Word]) -> list[Word]:
+    out: list[Word] = []
+    for w in words:
+        low = w.text.lower()
+        if out and low.startswith("'") and low.rstrip(".,!?;:").startswith(_ENDINGS) and out[-1].text[-1:].isalpha():
+            out[-1] = Word(text=out[-1].text + w.text, start=out[-1].start, end=w.end)
+        else:
+            out.append(w)
+    return out
 
 
 def split_long_lines(lines: list[LyricLine], max_words: int = 9) -> list[LyricLine]:

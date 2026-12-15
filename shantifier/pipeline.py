@@ -240,7 +240,7 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
         return read_lyrics_file(Path(opts.lyrics_file), duration)
     cache = work / "lyrics.json"
     key_file = work / "lyrics.key"
-    key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language, "reader": 2})
+    key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language, "reader": 3})
     if not force and cache.exists() and not _stage_changed(key_file, key):
         log("Using cached lyrics")
         return read_lyrics_file(cache, duration)
