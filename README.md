@@ -42,7 +42,7 @@ structure and lyrics. The drums are synthesised and the voices are new.
 | 5. Shanty plan | `band.py`, `transform.py`, `form.py` | Pick the kind of shanty band that suits the song, set its meter (swung 6/8, 4/4 or 3/4) and tempo, move to a modal key, lay the lines out in shanty form with the crew answering, new chords. |
 | 6. Arrangement | pretty_midi, `percussion.py` | A crew stamping and clapping and two bodhran players, all synthesised. With `--instruments`, also a new band for that kind of shanty (banjo, guitar, harp, concertina, accordion, fiddle, whistle, cello, bass). |
 | 7. Vocals | Kokoro-82M (pluggable) | A rough-voiced shantyman sings the verse lines and a crew of six voices, some in harmony, answers. See [Vocals](#vocals). |
-| 8. Render | FluidSynth + MuseScore General | The drums get extra low end and a 2.8-second hall, the voices a hall of their own; a bus compressor, WAV and MP3. FluidSynth only plays the band with `--instruments`. |
+| 8. Render | FluidSynth + MuseScore General | The drums get extra low end and a 1.5-second room, the size of a wooden hall or a big pub, the voices a hall of their own; a bus compressor, WAV and MP3. FluidSynth only plays the band with `--instruments`. |
 
 How the song is changed, and what is kept:
 
@@ -54,7 +54,7 @@ How the song is changed, and what is kept:
   confidence score, which is low on rough or breathy pop vocals and used to
   drop most of the singing.
 - **Drums only by default.** The shanty is just the crew's voices over the
-  drums: stamps, claps and two bodhrans, made bigger and with a long hall.
+  drums: stamps, claps and two bodhrans, made bigger, in the room a shanty is sung in.
   `--instruments` adds the band below.
 - **Which shanty.** A shanty isn't one sound, so each song gets the band that
   suits it (`--band` picks one); without `--instruments` the band's rhythm
@@ -338,11 +338,10 @@ pitch of his own, a monotone speech-rap chant over the drums, and ignores
 the tune. The pitch is set by the kind of voice: E2 (82 Hz) for the bass, G2
 (98 Hz) for the shantyman and B2 (123 Hz) for the baritone (`CHANT_PITCH`
 in `shantifier/vocals/soulx.py`), with only a small rise on
-stressed words and a fall at the end of each line. Every voice is doubled:
-the shantyman is two takes plus a chorus copy, and each crew voice gets a
-chorus copy, spread across the stereo field, so each line sounds like a
-group. On Bad Side a speech recogniser understood about 90% of the words,
-and the shantyman stayed within two semitones of his pitch 98% of the time.
+stressed words and a fall at the end of each line. Every voice is doubled by a second real take of the same man, a little
+quieter and to one side, so each line sounds like a group without the
+phasing of a copied take. On Bad Side a speech recogniser understood about
+96% of the words, and each man stays close to his one pitch.
 
 `--delivery spoken` speaks the lines over the tune instead, the way a
 shantyman calls a line: the model copies each man's

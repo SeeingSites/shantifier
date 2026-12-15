@@ -521,26 +521,11 @@ SPOKEN_LEAD = Style(vibrato=0.0, scoop=2.0, fall=3.5, drift=0.25, glide=0.06, sp
 SPOKEN_CREW = Style(vibrato=0.0, scoop=1.5, fall=2.5, drift=0.3, glide=0.08, speak=0.4, hold=0.6)
 # a chant: every word on one pitch, said rather than sung, only a little lift
 # on the accents and a drop at the end of a line, like a crew chanting in time
-CHANT_STYLE = Style(vibrato=0.0, scoop=0.6, fall=1.5, drift=0.1, glide=0.04, speak=1.0, hold=0.35, inflect=0.35)
+CHANT_STYLE = Style(vibrato=0.0, scoop=0.3, fall=0.8, drift=0.2, glide=0.06, speak=1.0, hold=0.5, inflect=0.2)
 # one pitch for each kind of man, where each speaks: bass (VocalSet male8),
 # bass-baritone (male10, the shantyman) and tenor (male3)
+DOUBLE_LEVEL = 0.6  # a chant's second take, against the first (about -4 dB)
 CHANT_PITCH = {"male8": 40, "male10": 43, "male3": 47}
-
-
-def chorus_copy(x: np.ndarray, sr: int, rng: np.random.Generator, delay: float = 0.022, depth: float = 0.004) -> np.ndarray:
-    """Another voice on the same take, the old chorus effect: the take read
-    back through a delay that slowly wavers (0.3-0.7 Hz), so it drifts a
-    few cents and a few milliseconds against the first, plus a little tone
-    change so the two don't sit exactly on top of each other."""
-    from scipy.signal import butter, sosfilt
-
-    n = len(x)
-    t = np.arange(n) / sr
-    rate = float(rng.uniform(0.3, 0.7))
-    d = (delay + depth * np.sin(2 * np.pi * rate * t + float(rng.uniform(0, 2 * np.pi)))) * sr
-    y = np.interp(np.arange(n) - d, np.arange(n), x, left=0.0, right=0.0)
-    lo, hi = float(rng.uniform(100, 180)), float(rng.uniform(5000, 8000))
-    return sosfilt(butter(1, [lo, hi], btype="band", fs=sr, output="sos"), y).astype(np.float32)
 
 
 class SoulXCrewBackend(VocalBackend):
@@ -594,8 +579,9 @@ class SoulXCrewBackend(VocalBackend):
             kokoro = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
             lead_prompt = model.prompt(*make_prompt(lead, grit, p_shift, kokoro))
             crew_prompts = [model.prompt(*make_prompt(v, 0.25, p_shift, kokoro)) for v in crew_voices]
-        # a chant doubles every line, so each take is cheaper
-        lead_steps = int(opts.get("soulx_lead_steps") or (20 if chant else 32))
+        # the shantyman's main take gets the full steps: his words carry the song
+        lead_steps = int(opts.get("soulx_lead_steps") or 32)
+        double_steps = 16
         names = {}
         if real:
             names = {id(lead_prompt): lead, **{id(p): v for p, v in zip(crew_prompts, crew_voices)}}
@@ -651,22 +637,22 @@ class SoulXCrewBackend(VocalBackend):
                 if chant:
                     its = on_one_pitch(its, pr)
 
-                def take() -> np.ndarray:
-                    w = model.sing(pr, its, rng, style, steps) if human else model.sing(pr, its, steps=steps)
+                def take(n_steps: int | None = steps) -> np.ndarray:
+                    w = model.sing(pr, its, rng, style, n_steps) if human else model.sing(pr, its, steps=n_steps)
                     rms = float(np.sqrt(np.mean(w[np.abs(w) > 0.01] ** 2))) if np.any(np.abs(w) > 0.01) else 0.0
                     return w * (0.1 / rms if rms > 1e-6 else 1.0)
 
                 wav = take()
                 takes = [(wav, pan, delay)]
                 if chant:
-                    # every voice doubled: the shantyman alone gets a second
-                    # real take and a chorus copy (three of him); in the crew
-                    # each man gets a chorus copy beside him
-                    if len(people) == 1:
-                        takes = [(wav, -0.35, delay), (take(), 0.35, delay + 0.015), (chorus_copy(wav, SR, rng), 0.0, delay + 0.008)]
-                    else:
-                        side = 0.4 if pan <= 0 else -0.4
-                        takes.append((chorus_copy(wav, SR, rng), float(np.clip(pan + side, -0.9, 0.9)), delay + 0.012))
+                    # every voice doubled, by a second real take of the same
+                    # man (his pitch moves its own way each time), not a
+                    # wavering copy of the first: a copy combs and phases
+                    # against itself, which is what sounds robotic. The
+                    # double sits lower and to the side so the first take
+                    # carries the words.
+                    side = 0.35 if pan <= 0 else -0.35
+                    takes = [(wav, pan, delay), (take(double_steps) * DOUBLE_LEVEL, float(np.clip(pan + side, -0.9, 0.9)), delay + float(rng.uniform(0.015, 0.03)))]
                 for w, pn, dl in takes:
                     a = int(round((start + dl) * SR))
                     b = min(total, a + len(w))
@@ -675,7 +661,7 @@ class SoulXCrewBackend(VocalBackend):
                     seg = w[max(0, -a) : b - a]
                     a = max(a, 0)
                     left, right = np.cos((pn + 1) * np.pi / 4), np.sin((pn + 1) * np.pi / 4)
-                    g = gain * np.sqrt(2) / np.sqrt((len(people) if len(people) > 1 else 1) * len(takes))
+                    g = gain * np.sqrt(2) / np.sqrt((len(people) if len(people) > 1 else 1) * (1 + DOUBLE_LEVEL**2 if len(takes) > 1 else 1))
                     out[a : a + len(seg), 0] += seg * g * left
                     out[a : a + len(seg), 1] += seg * g * right
                     if len(people) == 1:

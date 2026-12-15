@@ -82,8 +82,9 @@ VOCAL_HALL = 0.4
 # Drums only (no band): the drums' extra low end and their own hall, and the
 # voices' level against the drums.
 DRUM_THUMP = 0.8
-DRUM_HALL = 0.6
-VOCAL_OVER_DRUMS = 1.4
+DRUM_HALL = 0.3
+DRUM_HALL_SECONDS = 1.5  # a wooden hall or a big pub room, not a cathedral
+VOCAL_OVER_DRUMS = 1.7
 
 
 def _envelope(x: np.ndarray, sr: int) -> np.ndarray:
@@ -145,13 +146,13 @@ def mix(
         wet_send = wet_send + (perc + claps) * 0.3
         if drums_only:
             # the drums carry the song alone, so they get bigger: more
-            # thump under 150 Hz, and a long hall of their own (a crew
-            # stamping in a ship's hold)
+            # thump under 150 Hz, and the room a shanty is sung in (a
+            # wooden hall or a big pub room, about 1.5 s), not a wash
             from scipy import signal
 
             sos = signal.butter(2, 150, btype="low", fs=sr, output="sos")
             perc = perc + DRUM_THUMP * signal.sosfiltfilt(sos, perc, axis=0)
-            dry = dry + room_reverb((perc + claps) * DRUM_HALL, sr, seconds=2.8, seed=7, predelay=0.02)
+            dry = dry + room_reverb((perc + claps) * DRUM_HALL, sr, seconds=DRUM_HALL_SECONDS, seed=7, predelay=0.012)
     if voc is not None:
         voc = fit_length(voc, n)
         # A touch of saturation to glue the voices, then the voices' level
@@ -183,8 +184,11 @@ def mix(
         wet_send = wet_send + voc * 0.22
         # and the voices get a hall of their own, longer than the band's
         # room: a crew heard across a hold or a harbour wall, not in a booth
+        # (with drums only, the same room as the drums, a little shorter, so
+        # the words stay clear)
         if vocal_reverb > 0:
-            dry = dry + room_reverb(voc * VOCAL_HALL * vocal_reverb, sr, seconds=2.4, seed=5, predelay=0.035)
+            secs = 1.8 if drums_only else 2.4
+            dry = dry + room_reverb(voc * VOCAL_HALL * vocal_reverb, sr, seconds=secs, seed=5, predelay=0.035)
     if perc is not None:
         dry = dry + perc + claps  # the stomps and bodhran keep their level under the voices
     out = dry + room_reverb(wet_send, sr)
