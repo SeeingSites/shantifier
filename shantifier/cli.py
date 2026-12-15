@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--demucs-model", default="htdemucs", help="Demucs model name")
     g.add_argument("--lyrics-file", type=Path, help="lyrics as .lrc (timed) or .txt instead of transcribing")
     g.add_argument("--no-lyrics", action="store_true", help="skip lyrics entirely")
-    g.add_argument("--whisper-model", default="small", help="faster-whisper model size (tiny, base, small, medium, large-v3)")
+    g.add_argument("--whisper-model", default="large-v3-turbo", help="faster-whisper model (tiny, base, small, medium, large-v3, large-v3-turbo)")
     g.add_argument("--language", help="lyrics language code, e.g. en (default: detect)")
 
     g = p.add_argument_group("vocals and render")

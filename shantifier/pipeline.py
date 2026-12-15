@@ -38,7 +38,7 @@ class PipelineOptions:
     demucs_model: str = "htdemucs"
     lyrics_file: Path | None = None
     no_lyrics: bool = False
-    whisper_model: str = "small"
+    whisper_model: str = "large-v3-turbo"
     language: str | None = None
     transform: TransformOptions = field(default_factory=TransformOptions)
     vocals: str = "auto"
@@ -240,7 +240,7 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
         return read_lyrics_file(Path(opts.lyrics_file), duration)
     cache = work / "lyrics.json"
     key_file = work / "lyrics.key"
-    key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language})
+    key = json.dumps({"whisper_model": opts.whisper_model, "language": opts.language, "reader": 2})
     if not force and cache.exists() and not _stage_changed(key_file, key):
         log("Using cached lyrics")
         return read_lyrics_file(cache, duration)

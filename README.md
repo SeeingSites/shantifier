@@ -176,7 +176,8 @@ PyTorch from PyPI includes CUDA support; on a CPU-only machine you can install
 the smaller CPU wheel from pytorch.org first.
 
 The first run downloads the Demucs model (about 80 MB) and the Whisper model
-(about 500 MB for `small`). Separation takes a few minutes per song on a CPU and
+(about 1.6 GB for the default `large-v3-turbo`, which hears more of the sung
+words than `small`; `--whisper-model small` is a 500 MB download). Separation takes a few minutes per song on a CPU and
 seconds on a GPU. Use `--start 30 --duration 60` to try a minute of a song.
 
 If YouTube downloads start failing, update yt-dlp: `pip install -U "yt-dlp[default,deno]"`.
@@ -221,7 +222,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--lead-voice am_onyx] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
-         [--whisper-model small] [--language en] [--demucs-model htdemucs]
+         [--whisper-model large-v3-turbo] [--language en] [--demucs-model htdemucs]
          [--soundfont FILE.sf2] [--work-dir DIR] [--force] [--no-mp3]
 ```
 

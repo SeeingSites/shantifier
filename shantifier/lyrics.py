@@ -10,10 +10,10 @@ import re
 from pathlib import Path
 
 from .types import LyricLine, Word
-from .util import log
+from .util import log, read_audio
 
 
-def transcribe(vocals_wav: Path, model_size: str = "small", language: str | None = None) -> list[LyricLine]:
+def transcribe(vocals_wav: Path, model_size: str = "large-v3-turbo", language: str | None = None) -> list[LyricLine]:
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:  # pragma: no cover - depends on install
@@ -32,15 +32,22 @@ def transcribe(vocals_wav: Path, model_size: str = "small", language: str | None
     except ImportError:
         pass
     model = WhisperModel(model_size, device=device, compute_type=compute)
+    # Read the audio ourselves (16 kHz mono): faster-whisper's own reader
+    # breaks on newer PyAV releases, which used to lose every word.
+    audio = read_audio(Path(vocals_wav), sr=16000, mono=True)[0][:, 0]
     segments, _info = model.transcribe(
-        str(vocals_wav),
+        audio,
         language=language,
         word_timestamps=True,
-        vad_filter=True,
+        # no speech filter: it is trained on talking and cuts out sung words
+        vad_filter=False,
         condition_on_previous_text=False,
     )
     lines: list[LyricLine] = []
     for seg in segments:
+        # without the filter, skip what Whisper itself thinks is not speech
+        if seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8:
+            continue
         words = [
             Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
             for w in (seg.words or [])
@@ -54,32 +61,33 @@ def transcribe(vocals_wav: Path, model_size: str = "small", language: str | None
 
 
 def split_long_lines(lines: list[LyricLine], max_words: int = 9) -> list[LyricLine]:
-    """Whisper segments can span several sung lines; break them at pauses."""
+    """Whisper segments can span several sung lines; break them where the
+    singer breathes: at the longest pause, counting a comma or full stop as
+    a pause too, never leaving fewer than three words on a side (so "one,
+    two, three, see you looking at me with those eyes" splits after "three",
+    not before "those eyes")."""
     out: list[LyricLine] = []
+
+    def cut(words: list[Word]) -> None:
+        if len(words) <= max_words:
+            out.append(LyricLine(text=" ".join(x.text for x in words), start=words[0].start, end=words[-1].end, words=words))
+            return
+        best, at = -1.0, len(words) // 2
+        for k in range(3, len(words) - 2):
+            gap = words[k].start - words[k - 1].end
+            score = gap + (0.4 if re.search(r"[,.;:!?]$", words[k - 1].text) else 0.0)
+            score -= 0.02 * abs(k - len(words) / 2)  # all else equal, near the middle
+            if score > best:
+                best, at = score, k
+        cut(words[:at])
+        cut(words[at:])
+
     for line in lines:
         if len(line.words) <= max_words:
             out.append(line)
-            continue
-        chunk: list[Word] = []
-        for i, w in enumerate(line.words):
-            chunk.append(w)
-            nxt = line.words[i + 1] if i + 1 < len(line.words) else None
-            gap = (nxt.start - w.end) if nxt else 1.0
-            if nxt is None or (len(chunk) >= 4 and gap > 0.35) or len(chunk) >= max_words:
-                out.append(
-                    LyricLine(
-                        text=" ".join(x.text for x in chunk),
-                        start=chunk[0].start,
-                        end=chunk[-1].end,
-                        words=chunk,
-                    )
-                )
-                chunk = []
+        else:
+            cut(line.words)
     return out
-
-
-_WORD_STAMP = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>")
-_LRC = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 
 
 def read_lyrics_file(path: Path, duration: float) -> list[LyricLine]:
