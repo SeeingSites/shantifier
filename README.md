@@ -217,7 +217,7 @@ the published checksums. Nothing is added to this repository.
 ```
 shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
-         [--vocals auto|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
+         [--vocals auto|speak|soulx|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
          [--delivery chant|spoken|sung] [--instruments]
          [--lead-voice am_onyx] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
@@ -250,13 +250,33 @@ account.
 
 | `--vocals` | What you hear |
 | --- | --- |
-| `auto` (default) | `soulx` when SoulX-Singer is installed, else `kokoro`, or `none` if no voice can be installed. |
+| `auto` (default) | `speak`, or `none` if no voice can be installed. |
+| `speak` | The shantyman and crew chant the words in natural speaking voices (Kokoro's deepest men), said in rhythm on the shanty's beat rather than sung. See [A spoken chant](#a-spoken-chant). Fast: a few minutes for a song on a CPU. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
 | `soulx` | The same shantyman and crew, sung by [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer), a real singing model: held notes, slides and sung vowels instead of a speaking voice made to sing. Slower (several seconds of work per second sung on a CPU) and a 2.8 GB download; see [SoulX-Singer](#soulx-singer). |
 | `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |
 | `diffsinger` | A local DiffSinger voice sings the reworked lyrics on the shanty tune: one voice for the shantyman lines, four slightly different copies (timbre, tuning, timing) stacked into a crew for the response lines. Free and offline after a one-time voice download; see [Singing voice](#singing-voice-diffsinger). |
 | `retime` | The original singer, moved onto the shanty: every beat is re-timed onto the 6/8 swing with Rubber Band, and the notes the mode change moved (for example the major third) are pitch-shifted with formants kept. Local, no account. Best on a clean vocal stem; expect some artefacts on fast or heavily processed vocals. |
 | `command` | Runs any program you choose, for example a local singing synthesizer, or a script that calls a cloud singing API. |
+
+### A spoken chant
+
+`--vocals speak` (the default) has Kokoro's male voices say the lines the
+way they would speak them, with their own stresses and rises and falls, and
+changes only two things. Each word starts on its beat of a steady shanty
+pulse (a line still starts where the song's did), drawn out or squeezed to
+fit, with the rest of the beat a pause; and the voice's intonation is
+narrowed by half toward one pitch, about 95 Hz, so the line is called flat
+and steady without being put on a note. Nothing is pitch-corrected
+afterwards, which is what keeps it sounding like a man rather than a tuned
+voice. The shantyman is Kokoro's deepest voice (`am_onyx`) and the crew the
+next three deepest (`bm_lewis`, `am_echo`, `am_michael`). Every man is
+double-tracked: said twice, one take to his left and one to his right, the
+second blended a quarter with a neighbouring voice so it is a second
+performance rather than a copy. The voices get half the usual hall, since a
+hall's tail fills the pauses between said words and blurs them. On Bad Side
+a speech recogniser understood all but about 5% of the words in the full
+mix. `--lead-voice`, `--crew-size` and `--reverb` work as elsewhere.
 
 ### How Kokoro sings
 

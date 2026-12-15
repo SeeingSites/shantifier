@@ -106,6 +106,10 @@ def test_whisper_output_is_parsed_and_long_segments_split(monkeypatch, tmp_path)
             return iter(segs), W(language="en")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeModel))
+    import numpy as np
+    import soundfile as sf
+
+    sf.write(tmp_path / "v.wav", np.zeros(16000, dtype=np.float32), 16000)
     lines = lyrics.transcribe(tmp_path / "v.wav")
     assert [ln.text for ln in lines] == ["we sail at dawn and the wind is high", "and the girls all wave goodbye"]
     assert not lines[0].estimated and lines[1].words[0].start == 3.2
@@ -170,11 +174,11 @@ def test_lyrics_cache_follows_whisper_settings(monkeypatch, tmp_path):
 
     assert [ln.text for ln in lyrics()] == ["haul away"]
     lyrics()
-    assert calls == [("small", None)]
+    assert calls == [("large-v3-turbo", None)]
     lyrics(whisper_model="medium")
     lyrics(whisper_model="medium", language="en")
     lyrics(whisper_model="medium", language="en")
-    assert calls == [("small", None), ("medium", None), ("medium", "en")]
+    assert calls == [("large-v3-turbo", None), ("medium", None), ("medium", "en")]
 
 
 def test_world_puts_a_drifting_vowel_back_on_its_note():

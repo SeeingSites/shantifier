@@ -265,13 +265,15 @@ def test_auto_vocals_fall_back_to_instrumental_without_the_model(monkeypatch, tm
         (tmp_path / "k" / f).write_bytes(b"x")
     monkeypatch.setenv("SHANTIFIER_KOKORO", str(tmp_path / "k"))
     monkeypatch.setenv("SHANTIFIER_SOULX", str(tmp_path / "no-soulx"))
-    assert vocals.default_backend_name() == "kokoro"
-    # With SoulX-Singer installed (and its libraries), auto picks it.
+    assert vocals.default_backend_name() == "speak"
+    # With SoulX-Singer installed too, auto still picks the natural speaking
+    # voices; SoulX-Singer is there with --vocals soulx.
     (tmp_path / "sx" / "code" / "soulxsinger").mkdir(parents=True)
     (tmp_path / "sx" / "model.pt").write_bytes(b"x")
     monkeypatch.setenv("SHANTIFIER_SOULX", str(tmp_path / "sx"))
     monkeypatch.setattr("shantifier.vocals.soulx_ready", lambda: True)
-    assert vocals.default_backend_name() == "soulx"
+    assert vocals.default_backend_name() == "speak"
+    assert vocals.get_backend("speak").hall == 0.5
 
 
 def test_short_hook_still_gives_the_crew_verse_answers():

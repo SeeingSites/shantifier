@@ -46,7 +46,7 @@ def transcribe(vocals_wav: Path, model_size: str = "large-v3-turbo", language: s
     lines: list[LyricLine] = []
     for seg in segments:
         # without the filter, skip what Whisper itself thinks is not speech
-        if seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8:
+        if getattr(seg, "no_speech_prob", 0.0) > 0.6 and getattr(seg, "avg_logprob", 0.0) < -0.8:
             continue
         words = [
             Word(text=w.word.strip(), start=float(w.start), end=float(w.end))
@@ -88,6 +88,10 @@ def split_long_lines(lines: list[LyricLine], max_words: int = 9) -> list[LyricLi
         else:
             cut(line.words)
     return out
+
+
+_WORD_STAMP = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>")
+_LRC = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
 
 
 def read_lyrics_file(path: Path, duration: float) -> list[LyricLine]:

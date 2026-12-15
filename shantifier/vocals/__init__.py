@@ -15,6 +15,8 @@ Built-in backends:
                 account; install a voice with ``shantify-voice install chiaki``).
 * ``soulx``   - SoulX-Singer, a singing model, takes on synthetic voices
                 and sings the shantyman and crew (``shantify-voice install soulx``).
+* ``speak``   - natural speaking voices (Kokoro) chant the words in rhythm
+                on the shanty's beat.
 * ``command`` - run any external program (a local singing synthesizer, or a
                 script that calls a cloud API) through a command template.
 
@@ -32,7 +34,8 @@ from .diffsinger import DiffSingerBackend
 from .instrumental import InstrumentalBackend
 from .kokoro import KokoroCrewBackend, kokoro_installed
 from .retime import RetimeBackend
-from .soulx import SoulXCrewBackend, soulx_ready
+from .soulx import SoulXCrewBackend, soulx_ready  # noqa: F401 (part of the package API)
+from .speakchant import SpokenChantBackend
 
 BACKENDS: dict[str, type[VocalBackend]] = {
     "none": InstrumentalBackend,
@@ -43,15 +46,17 @@ BACKENDS: dict[str, type[VocalBackend]] = {
     "kokoro": KokoroCrewBackend,
     "crew": KokoroCrewBackend,
     "soulx": SoulXCrewBackend,
+    "speak": SpokenChantBackend,
 }
 
 
 def default_backend_name() -> str:
-    """``auto``: SoulX-Singer when it is installed (it needs Kokoro too, for
-    its voice prompts), else the Kokoro crew, else instrumental."""
+    """``auto``: the crew chanting in Kokoro's natural speaking voices when
+    Kokoro is installed (it sounds more like people than any of the singing
+    models, SoulX-Singer included, held on a chant), else instrumental."""
     if not kokoro_installed():
         return "none"
-    return "soulx" if soulx_ready() else "kokoro"
+    return "speak"
 
 
 def get_backend(name: str, **options) -> VocalBackend:

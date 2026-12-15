@@ -216,7 +216,7 @@ def run_pipeline(opts: PipelineOptions) -> Path:
         lead_wav = None
     final = mix(
         band_wav, vocal_wav, out_wav, opts.vocal_gain_db, perc_wav=perc_wav, clap_wav=clap_wav, lead_wav=lead_wav,
-        vocal_reverb=opts.vocal_reverb,
+        vocal_reverb=opts.vocal_reverb * getattr(backend, "hall", 1.0),
     )
     log(f"Wrote {final}")
     if opts.mp3:

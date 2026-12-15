@@ -29,6 +29,7 @@ class VocalBackend(ABC):
 
     name: str = "base"
     sings_calls: bool = True
+    hall: float = 1.0  # how much of the voices' hall this backend wants (a spoken chant, with its pauses, wants less)
 
     def __init__(self, **options):
         self.options = options
