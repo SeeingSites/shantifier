@@ -283,3 +283,23 @@ def test_room_reverb_waits_for_its_predelay():
     y = room_reverb(x, 48000, seconds=2.4, seed=5, predelay=0.035)
     assert np.abs(y[: int(0.034 * 48000)]).max() < 1e-6
     assert np.abs(y[int(0.04 * 48000) :]).max() > 0
+
+
+def test_steady_cadence_puts_a_line_on_an_even_pulse_and_keeps_where_it_starts():
+    from types import SimpleNamespace as N
+
+    from shantifier.vocals.soulx import steady_cadence
+
+    pushed = [N(beat=b, length=ln) for b, ln in [(4.0, 1.0), (5.0, 0.5), (5.5, 1.0), (6.5, 0.75), (7.25, 1.0)]]
+    nxt = [N(beat=16.0, length=1.0), N(beat=17.0, length=1.0)]
+    line, last = steady_cadence([pushed, nxt], sub=2)
+    beats = [b for b, _ in line]
+    assert beats[0] == 4.0 and last[0][0] == 16.0  # lines start where they did
+    gaps = {round(b - a, 6) for a, b in zip(beats, beats[1:])}
+    assert len(gaps) == 1  # one even pulse through the line
+    # a 6/8 line keeps its long-short swing
+    sw, _ = steady_cadence([[N(beat=b, length=0.3) for b in (0.0, 0.6, 1.1, 1.7)], nxt], sub=3)
+    assert [round(b, 3) for b, _ in sw] == [0.0, 0.667, 1.0, 1.667]
+    # a line too long for its room goes to a faster pulse rather than running on
+    crowded, _ = steady_cadence([[N(beat=0.0 + 0.5 * i, length=0.5) for i in range(8)], [N(beat=5.0, length=1.0)]], sub=2)
+    assert crowded[-1][0] + 0.5 <= 4.5 + 1e-6

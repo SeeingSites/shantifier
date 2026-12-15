@@ -149,6 +149,71 @@ def score_items(notes, start: float, words_of) -> list[Item]:
     return items
 
 
+# Where the syllables of a steady line may fall inside one beat, slowest
+# first: in a 6/8 the beat's two halves swing long-short (0 and 2/3), as the
+# band's lilt does; in 4/4 they are straight.
+_SLOTS = {
+    2: [(0.0,), (0.0, 0.5), (0.0, 0.25, 0.5, 0.75)],
+    3: [(0.0,), (0.0, 2.0 / 3.0), (0.0, 1.0 / 3.0, 2.0 / 3.0)],
+}
+
+
+def _slot_beats(level: int, sub: int, start: float, count: int) -> list[float]:
+    """``count`` slot positions of ``level`` from the first slot at or after ``start``."""
+    slots = _SLOTS.get(sub, _SLOTS[2])[level]
+    out: list[float] = []
+    k = int(np.floor(start))
+    while len(out) < count:
+        for f in slots:
+            b = k + f
+            if b >= start - 1e-6 and len(out) < count:
+                out.append(b)
+        k += 1
+    return out
+
+
+def steady_cadence(phrases: list[list], sub: int, breath: float = 0.5) -> list[list[tuple[float, float]]]:
+    """A steady shanty cadence for each line: the syllables on an even pulse
+    instead of the song's own pushes and pauses. Each line still starts
+    where it did (to the nearest slot), so the song's sections and its
+    phrases stay where they were, and in a 6/8 the pairs keep their
+    long-short swing. One pulse is chosen for the whole song (the one
+    nearest how many syllables a beat it sings); a line whose last word would run into
+    the next line only goes to the next faster pulse. Takes each line's notes
+    (anything with ``beat`` and ``length``) in order of their start, and
+    returns (beat, length) for each note."""
+    levels = _SLOTS.get(sub, _SLOTS[2])
+    starts = [ns[0].beat for ns in phrases]
+    density = [
+        len(ns) / max(ns[-1].beat + ns[-1].length - ns[0].beat, 0.5) for ns in phrases if len(ns) > 1
+    ]
+    want = float(np.median(density)) if density else 1.0
+    base = min(range(len(levels)), key=lambda lv: abs(np.log(len(levels[lv]) / max(want, 1e-3))))
+    out: list[list[tuple[float, float]]] = []
+    for i, ns in enumerate(phrases):
+        end = starts[i + 1] - breath if i + 1 < len(phrases) else ns[-1].beat + ns[-1].length + 2.0
+        level = base
+        while True:
+            first = _slot_beats(level, sub, ns[0].beat, 1)[0]
+            # start on the nearest slot, not only a later one
+            back = _slot_beats(level, sub, ns[0].beat - 1.0, len(levels[level]) + 1)
+            near = min([b for b in back if b <= ns[0].beat + 1e-6] or [first], key=lambda b: abs(b - ns[0].beat))
+            if abs(first - ns[0].beat) <= abs(near - ns[0].beat):
+                near = first
+            beats = _slot_beats(level, sub, near, len(ns) + 1)
+            if beats[len(ns) - 1] + 0.5 <= end + 1e-6 or level == len(levels) - 1:
+                break
+            level += 1
+        line = []
+        for j in range(len(ns)):
+            nxt = beats[j + 1]
+            if j == len(ns) - 1:  # the last word may ring on to the breath
+                nxt = max(nxt, min(end, beats[j] + 1.0))
+            line.append((beats[j], max(nxt - beats[j], 0.1)))
+        out.append(line)
+    return out
+
+
 def meta_for(items: list[Item], start: float, end: float) -> dict:
     return {
         "index": f"seg_{int(start * 1000)}",
@@ -524,7 +589,8 @@ SPOKEN_CREW = Style(vibrato=0.0, scoop=1.5, fall=2.5, drift=0.3, glide=0.08, spe
 CHANT_STYLE = Style(vibrato=0.0, scoop=0.3, fall=0.8, drift=0.2, glide=0.06, speak=1.0, hold=0.5, inflect=0.2)
 # one pitch for each kind of man, where each speaks: bass (VocalSet male8),
 # bass-baritone (male10, the shantyman) and tenor (male3)
-DOUBLE_LEVEL = 0.6  # a chant's second take, against the first (about -4 dB)
+DOUBLE_LEVEL = 1.0  # a chant's second take, against the first
+SPREAD = 0.6  # how far each take sits to the left and right of the man
 CHANT_PITCH = {"male8": 40, "male10": 43, "male3": 47}
 
 
@@ -606,7 +672,13 @@ class SoulXCrewBackend(VocalBackend):
         for n in sorted(shanty.melody, key=lambda n: n.beat):
             by_phrase.setdefault(n.phrase, []).append(n)
         scale = scale_for(shanty, shanty.is_major)
-        for k, (idx, notes) in enumerate(sorted(by_phrase.items())):
+        lines = sorted(by_phrase.items(), key=lambda kv: kv[1][0].beat)
+        if chant and opts.get("steady", True):
+            from dataclasses import replace as _replace
+
+            even = steady_cadence([ns for _, ns in lines], int(getattr(shanty, "subdivision", 2) or 2))
+            lines = [(idx, [_replace(n, beat=b, length=ln) for n, (b, ln) in zip(ns, ev)]) for (idx, ns), ev in zip(lines, even)]
+        for k, (idx, notes) in enumerate(lines):
             ph = roles.get(idx)
             role = ph.role if ph else "call"
             refrain = bool(ph and ph.refrain)
@@ -645,14 +717,13 @@ class SoulXCrewBackend(VocalBackend):
                 wav = take()
                 takes = [(wav, pan, delay)]
                 if chant:
-                    # every voice doubled, by a second real take of the same
-                    # man (his pitch moves its own way each time), not a
-                    # wavering copy of the first: a copy combs and phases
-                    # against itself, which is what sounds robotic. The
-                    # double sits lower and to the side so the first take
-                    # carries the words.
-                    side = 0.35 if pan <= 0 else -0.35
-                    takes = [(wav, pan, delay), (take(double_steps) * DOUBLE_LEVEL, float(np.clip(pan + side, -0.9, 0.9)), delay + float(rng.uniform(0.015, 0.03)))]
+                    # every voice double-tracked: the same man sung again from
+                    # scratch (his pitch and timing move their own way each
+                    # time, not a copy of the first take, which would phase),
+                    # one take to the left of where he stands and one to the
+                    # right, at the same level
+                    lt, rt = float(np.clip(pan - SPREAD, -0.95, 0.95)), float(np.clip(pan + SPREAD, -0.95, 0.95))
+                    takes = [(wav, lt, delay), (take(steps if pr is lead_prompt else double_steps) * DOUBLE_LEVEL, rt, delay + float(rng.uniform(0.008, 0.02)))]
                 for w, pn, dl in takes:
                     a = int(round((start + dl) * SR))
                     b = min(total, a + len(w))

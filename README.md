@@ -338,10 +338,15 @@ pitch of his own, a monotone speech-rap chant over the drums, and ignores
 the tune. The pitch is set by the kind of voice: E2 (82 Hz) for the bass, G2
 (98 Hz) for the shantyman and B2 (123 Hz) for the baritone (`CHANT_PITCH`
 in `shantifier/vocals/soulx.py`), with only a small rise on
-stressed words and a fall at the end of each line. Every voice is doubled by a second real take of the same man, a little
-quieter and to one side, so each line sounds like a group without the
-phasing of a copied take. On Bad Side a speech recogniser understood about
-96% of the words, and each man stays close to his one pitch.
+stressed words and a fall at the end of each line. Every voice is double-tracked: the same man sung twice from scratch, one
+take to the left of where he stands and one to the right, at the same
+level, so each line sounds like a group without the phasing of a copied
+take. The words go on a steady shanty pulse rather than the song's own
+pushes and pauses: each line still starts where it did, so the song's
+sections stay in place, but its syllables fall evenly on the beat (or on
+every half beat when a line has many words; in a 6/8 the halves keep their
+long-short swing). On Bad Side a speech recogniser understood about
+98% of the words, and each man stays close to his one pitch.
 
 `--delivery spoken` speaks the lines over the tune instead, the way a
 shantyman calls a line: the model copies each man's
