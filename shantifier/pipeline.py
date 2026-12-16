@@ -121,6 +121,11 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     # 4. Lyrics
     lines = _lyrics(opts, work, stems["vocals"], analysis.duration, force)
 
+    # 4b. Who sings each line: a man or a woman, and how high (the spoken
+    # chant picks its voices to match)
+    if lines and opts.vocals in ("auto", "speak") and (opts.vocal_options.get("voices") or "auto") == "auto":
+        opts.vocal_options = {**opts.vocal_options, "singers": _singers(opts, work, stems["vocals"], lines, force)}
+
     # 5. Shanty plan (re-timing the original singer needs the original timeline)
     if opts.vocals == "retime" and opts.transform.shanty_form:
         opts.transform = replace(opts.transform, shanty_form=False)
@@ -252,6 +257,25 @@ def _lyrics(opts: PipelineOptions, work: Path, vocals: Path, duration: float, fo
     cache.write_text(json.dumps(lines_to_json(lines), indent=1))
     key_file.write_text(key)
     return lines
+
+
+def _singers(opts: PipelineOptions, work: Path, vocals: Path, lines: list[LyricLine], force: bool) -> list[dict]:
+    from .singers import singers_to_json, who_sings
+
+    cache = work / "singers.json"
+    key_file = work / "singers.key"
+    st = Path(vocals).stat()
+    key = json.dumps({"lines": [[round(ln.start, 3), round(ln.end, 3)] for ln in lines], "stem": [st.st_size, int(st.st_mtime)], "v": 1})
+    if not force and cache.exists() and not _stage_changed(key_file, key):
+        return json.loads(cache.read_text())
+    try:
+        found = singers_to_json(who_sings(vocals, lines, fetch=opts.fetch_voice))
+    except Exception as exc:  # a nice-to-have: the default voices chant instead
+        log(f"Couldn't tell who sings: {exc}")
+        return []
+    cache.write_text(json.dumps(found, indent=1))
+    key_file.write_text(key)
+    return found
 
 
 def _fetch_kokoro() -> None:

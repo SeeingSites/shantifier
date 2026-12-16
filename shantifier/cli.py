@@ -71,9 +71,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument(
         "--voices",
-        choices=["women", "men"],
-        default="women",
-        help="speak: who chants, a shantywoman and women's crew (default) or a shantyman and men",
+        choices=["auto", "women", "men"],
+        default="auto",
+        help="speak: who chants. auto (default) matches the original: a man's voice where a man sings, a woman's where a "
+        "woman does, each in the singer's range; women or men give every line to one set",
+    )
+    g.add_argument(
+        "--looseness",
+        type=float,
+        help="speak: how far the words drift off the beat, the way a real voice does: 0 dead on the grid, 1 (default), 2 looser",
     )
     g.add_argument("--lead-voice", help="kokoro, and soulx with --soulx-prompts kokoro: Kokoro speaker for the shantyman (default am_onyx; a+b blends two)")
     g.add_argument("--grit", type=float, help="kokoro and soulx: how rough the shantyman sounds, 0 (clean) to 1 (default 0.6)")
@@ -133,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             "voice_center": args.voice_center,
             "lead_voice": args.lead_voice,
             "voices": args.voices,
+            "looseness": args.looseness,
             "grit": args.grit,
             "steps": args.ds_steps,
             "soulx_steps": args.soulx_steps,

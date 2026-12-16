@@ -219,7 +219,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
          [--vocals auto|speak|soulx|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
          [--delivery chant|spoken|sung] [--instruments]
-         [--voices women|men] [--lead-voice af_kore] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
+         [--voices auto|women|men] [--looseness 1] [--lead-voice af_kore] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model large-v3-turbo] [--language en] [--demucs-model htdemucs]
@@ -251,7 +251,7 @@ account.
 | `--vocals` | What you hear |
 | --- | --- |
 | `auto` (default) | `speak`, or `none` if no voice can be installed. |
-| `speak` | The lead and crew chant the words in natural speaking voices (Kokoro's women, or men with `--voices men`), said in rhythm on the shanty's beat rather than sung. See [A spoken chant](#a-spoken-chant). Fast: a few minutes for a song on a CPU. |
+| `speak` | The lead and crew chant the words in natural speaking voices (Kokoro's men and women, matched to the original's singers), said in rhythm on the shanty's beat rather than sung. See [A spoken chant](#a-spoken-chant). Fast: a few minutes for a song on a CPU. |
 | `kokoro` | A shantyman (a deep male voice with some rasp) sings the verse lines; a crew of six other male voices, two a third below in harmony, each with their own timing, tuning and vibrato, sings the answers; on the chorus lines the shantyman sings with them, a little louder than him alone. Fresh singing on the shanty tune: none of the original singer's voice. |
 | `soulx` | The same shantyman and crew, sung by [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer), a real singing model: held notes, slides and sung vowels instead of a speaking voice made to sing. Slower (several seconds of work per second sung on a CPU) and a 2.8 GB download; see [SoulX-Singer](#soulx-singer). |
 | `none` | Instrumental shanty. The band's lead instrument plays the shantyman lines; a concertina and a men's "aah" chorus sing the crew lines. |
@@ -270,17 +270,43 @@ narrowed by half toward one pitch, so the line is called flat and steady
 without being put on a note. Nothing is pitch-corrected afterwards, which is
 what keeps it sounding like a person rather than a tuned voice.
 
-`--voices women` (the default) has a shantywoman lead, Kokoro's lowest
-woman (`af_kore`), and a crew of the next three (`bf_emma`, `af_river`,
-`af_sky`), their intonation narrowed toward about 165 Hz. `--voices men`
-has the deepest man (`am_onyx`) lead a crew of the next three deepest
-(`bm_lewis`, `am_echo`, `am_michael`), narrowed toward about 95 Hz.
+By default (`--voices auto`) the voices match the original's singers. For
+each lyric line Shantifier measures the singer's pitch in the vocal stem and
+asks a voice classifier ([voice-gender-classifier](https://github.com/JaesungHuh/voice-gender-classifier)
+by Jaesung Huh, MIT; its 62 MB of weights are downloaded once) whether a man
+or a woman sings it, since a man can sing as high as a woman speaks. Pitch
+settles the clear cases (below 170 Hz a man, above 420 Hz a woman) and the
+classifier the rest; a few stray lines go with the main singer, so a second
+singer needs about a sixth of the song. Each singer's register is mapped onto
+the speaking range of the same kind of voice (a man singing around 100 Hz is
+spoken near 90 Hz, one singing 330 Hz near 150; a woman singing 200 Hz near
+140, one singing 700 Hz near 220), and the Kokoro voice nearest that pitch
+calls their lines, with the crew the next nearest. In a duet each singer's
+lines get their own caller and the crew is mixed, two of the main singer's
+kind and one of the other's. The classifier was trained on speech and is
+less sure of singing, so it can be wrong about a singer in the middle range
+(about 200 to 400 Hz); `--voices women` or `--voices men` gives every line to
+one set instead:
+
+- `women`: a shantywoman lead, Kokoro's lowest woman (`af_kore`), and a crew
+  of the next three (`bf_emma`, `af_river`, `af_sky`), narrowed toward about 165 Hz.
+- `men`: the deepest man (`am_onyx`) and the next three deepest (`bm_lewis`,
+  `am_echo`, `am_michael`), narrowed toward about 95 Hz.
+
+Without lyrics, or without the classifier, the women chant.
+
 Every voice is double-tracked: said twice, one take to the left of where
 the singer stands and one to the right, the second blended a quarter with a
 neighbouring voice so it is a second performance rather than a copy. The
 voices get half the usual hall, since a hall's tail fills the pauses between
 said words and blurs them. On Bad Side a speech recogniser understood all
 but about 5% of the words in the full mix, with either set.
+The words don't land dead on the grid, because a person's don't: each line
+leans a little early or late, each word drifts a few hundredths of a second
+from where the last one landed (never more than 60 ms), words take more or
+less of their beat, and the last word of a line is drawn out. The crew moves
+together, each a touch off the others. `--looseness 0` puts every word back
+on its beat, `--looseness 2` doubles the drift.
 `--lead-voice`, `--crew-size` and `--reverb` work as elsewhere.
 
 A wordy song (rap) is laid out tighter: a syllable may take a sixteenth
@@ -511,6 +537,10 @@ melody still comes through note for note.
 - Voices for SoulX-Singer: [VocalSet](https://doi.org/10.5281/zenodo.1442513)
   by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, CC BY 4.0.
   Seven recordings are downloaded at install time, never stored here.
+- Telling singers apart: [voice-gender-classifier](https://github.com/JaesungHuh/voice-gender-classifier)
+  by Jaesung Huh, MIT (an ECAPA-TDNN, model code adapted in `shantifier/singers.py`).
+  Its weights are downloaded from Hugging Face at first use and checked against a
+  pinned SHA-256, never stored in this repository.
 - Instrument sounds: MuseScore General soundfont (MIT), or FluidR3_GM (MIT).
 - The stamping and clapping are synthesised by Shantifier; no samples.
 

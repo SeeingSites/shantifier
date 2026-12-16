@@ -19,8 +19,9 @@ dependencies = [
 [project.optional-dependencies]
 # Downloading from YouTube.
 download = ["yt-dlp[default,deno]>=2026.1.1"]
-# Stem separation (Demucs) and lyric transcription (faster-whisper).
-ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1"]
+# Stem separation (Demucs), lyric transcription (faster-whisper) and telling
+# singers apart (a voice classifier whose weights load with safetensors).
+ml = ["torch>=2.4", "demucs>=4.1", "faster-whisper>=1.1", "safetensors>=0.4"]
 # Singing voices: the Kokoro crew (the default once installed) and DiffSinger.
 # pyworld (WORLD vocoder) puts the sung vowels on their notes; its import
 # still needs pkg_resources, which setuptools 81 dropped.

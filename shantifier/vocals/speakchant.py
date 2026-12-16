@@ -60,7 +60,92 @@ NEIGHBOUR = {
     "af_river": "af_aoede",
     "af_sky": "af_kore",
 }
-SPREAD = 0.6  # each take sits this far left and right of the man
+SPREAD = 0.6  # each take sits this far left and right of the singer
+
+# Kokoro's voices by the pitch each one naturally speaks at (median Hz), for
+# matching a voice to the original singer (--voices auto). am_santa and the
+# whispery af_nicole are left out, and af_alloy, whose pitch wanders.
+PALETTE = {
+    "male": {
+        "am_onyx": 90, "bm_lewis": 105, "am_echo": 107, "am_michael": 115, "am_liam": 117, "am_adam": 120,
+        "bm_fable": 123, "am_puck": 125, "bm_daniel": 126, "am_fenrir": 135, "bm_george": 148, "am_eric": 149,
+    },
+    "female": {
+        "af_kore": 149, "af_nova": 157, "af_sky": 162, "af_river": 174, "af_aoede": 181, "bf_emma": 186,
+        "bf_lily": 188, "af_bella": 196, "af_heart": 198, "af_sarah": 198, "af_jessica": 206, "bf_isabella": 206,
+        "bf_alice": 221,
+    },
+}
+# A sung register (median Hz of a singer's lines) maps onto the speaking
+# range of the same kind of voice: a man singing 100 Hz is spoken at 90, one
+# singing 330 at 150; a woman singing 200 at 140, one singing 700 at 221.
+SUNG = {"male": (100.0, 330.0, 90.0, 150.0), "female": (200.0, 700.0, 140.0, 221.0)}
+
+
+def speaking_pitch(sung_hz: float, voice: str) -> float:
+    lo, hi, tlo, thi = SUNG[voice]
+    x = float(np.clip(np.log(sung_hz / lo) / np.log(hi / lo), 0.0, 1.0))
+    return tlo * (thi / tlo) ** x
+
+
+def _nearest(voice: str, hz: float, skip=()) -> list[str]:
+    pal = PALETTE[voice]
+    return sorted((v for v in pal if v not in skip), key=lambda v: abs(np.log(pal[v] / hz)))
+
+
+def cast(singers: list[dict]) -> dict | None:
+    """Voices for the original's singers: for each kind of voice heard (a
+    man's, a woman's), the Kokoro voice nearest that singer's register as the
+    lead, and a crew of the next nearest (two of the main singer's kind and one
+    of the other's in a duet). None if nobody was heard."""
+    heard: dict[str, list[float]] = {}
+    for s in singers:
+        heard.setdefault(s["voice"], []).append(s["hz"] or 0.0)
+    if not heard:
+        return None
+    count = {v: len(hz) for v, hz in heard.items()}
+    main = max(count, key=count.get)
+    lead, home = {}, {}
+    for v, hz in heard.items():
+        known = [h for h in hz if h > 0]
+        sung = float(np.median(known)) if known else (130.0 if v == "male" else 300.0)
+        home[v] = speaking_pitch(sung, v)
+        lead[v] = _nearest(v, home[v])[0]
+    leads = set(lead.values())
+    if len(heard) > 1:
+        other = next(v for v in heard if v != main)
+        crew = _nearest(main, home[main], leads)[:2] + _nearest(other, home[other], leads)[:1]
+    else:
+        crew = _nearest(main, home[main], leads)[:3]
+    homes = {lead[v]: home[v] for v in lead}
+    for c in crew:
+        homes[c] = home["male" if c in PALETTE["male"] else "female"]
+    return {"main": main, "lead": lead, "home": homes, "crew": crew, "by_line": [s["voice"] for s in singers]}
+
+
+def neighbour(voice: str) -> str:
+    """The voice a person's second take is blended with: a set one, or the
+    nearest of the same kind."""
+    if voice in NEIGHBOUR:
+        return NEIGHBOUR[voice]
+    kind = "female" if voice in PALETTE["female"] or voice[1:2] == "f" else "male"
+    hz = PALETTE[kind].get(voice, 180.0 if kind == "female" else 120.0)
+    return _nearest(kind, hz, {voice})[0]
+
+
+def loosen(rng: np.random.Generator, n: int, amount: float) -> np.ndarray:
+    """How far (seconds) each of a line's n words is said off the beat. A
+    caller doesn't hit every beat dead on: one line pushes a little, the next
+    lays back, and each word drifts a few hundredths of a second from where
+    the last one landed, so the offsets wander rather than jump. The first
+    word stays near its beat. ``amount`` 0 is on the grid, 1 the default."""
+    if amount <= 0 or n == 0:
+        return np.zeros(n)
+    lean = rng.normal(0.0, 0.012 * amount)  # the whole line early or late
+    walk = np.zeros(n)
+    for i in range(1, n):
+        walk[i] = 0.55 * walk[i - 1] + rng.normal(0.0, 0.018 * amount)
+    return np.clip(lean + walk, -0.06 * amount, 0.06 * amount)
 
 
 def _word_tokens(word: str, vocab: dict) -> list[str]:
@@ -77,7 +162,8 @@ class SpokenLine:
         self.k = kokoro
 
     def say(self, words: list[str], onsets: list[float], end: float, voice: str, rng: np.random.Generator,
-            flatten: float = 0.5, shift: float = 4.0, jitter: float = 0.0, home_hz: float = 95.0) -> tuple[np.ndarray, float]:
+            flatten: float = 0.5, shift: float = 4.0, jitter: float = 0.0, home_hz: float = 95.0,
+            fill: np.ndarray | None = None) -> tuple[np.ndarray, float]:
         """Audio at 24 kHz and the time (seconds, same clock as ``onsets``)
         its first sample belongs at."""
         k = self.k
@@ -115,7 +201,8 @@ class SpokenLine:
                 cursor += gap
             room = ((onsets[i + 1] if i + 1 < len(onsets) else end) - onsets[i]) / FRAME
             speech = nat[a:b].sum()
-            scale = float(np.clip(room * 0.9 / max(speech, 1.0), 0.75, 2.0))
+            share = 0.9 if fill is None else float(fill[i])
+            scale = float(np.clip(room * share / max(speech, 1.0), 0.75, 2.0))
             durs[a:b] = nat[a:b] * scale
             cursor += durs[a:b].sum()
         durs[-1] = 6
@@ -168,10 +255,32 @@ class SpokenChantBackend(VocalBackend):
         opts = {**ctx.options, **self.options}
         kokoro = KokoroSinger(Path(opts["kokoro_dir"]) if opts.get("kokoro_dir") else None)
         line = SpokenLine(kokoro)
-        vs = VOICE_SETS.get(str(opts.get("voices") or DEFAULT_VOICES), VOICE_SETS[DEFAULT_VOICES])
-        lead = opts.get("lead_voice") or vs["lead"]
-        crew = [v for v in (opts.get("chant_voices") or ",".join(vs["crew"])).split(",") if v]
-        home_hz = float(opts.get("home_hz") or vs["home_hz"])
+        chosen = str(opts.get("voices") or "auto")
+        matched = cast(opts.get("singers") or []) if chosen == "auto" else None
+        vs = VOICE_SETS.get(chosen, VOICE_SETS[DEFAULT_VOICES])
+        if matched:
+            lead = opts.get("lead_voice") or matched["lead"][matched["main"]]
+            crew = [v for v in (opts.get("chant_voices") or ",".join(matched["crew"])).split(",") if v]
+            homes = dict(matched["home"])
+        else:
+            lead = opts.get("lead_voice") or vs["lead"]
+            crew = [v for v in (opts.get("chant_voices") or ",".join(vs["crew"])).split(",") if v]
+            homes = {}
+        default_home = float(opts.get("home_hz") or (matched["home"][lead] if matched and lead in matched["home"] else vs["home_hz"]))
+        if opts.get("home_hz"):
+            homes = {}
+
+        def home_of(v: str) -> float:
+            return homes.get(v, default_home)
+
+        def lead_for(ph) -> str:
+            """The original singer's match for this line, unless the lead voice was chosen."""
+            if not matched or opts.get("lead_voice") or ph is None or ph.line is None:
+                return lead
+            by_line = matched["by_line"]
+            return matched["lead"][by_line[ph.line]] if 0 <= ph.line < len(by_line) else lead
+
+        loose = float(opts.get("looseness") if opts.get("looseness") is not None else 1.0)
         crew_n = int(opts.get("crew_size") or len(crew))
         crew = (crew * 3)[: max(1, min(crew_n, 6))]
         flatten = float(opts.get("flatten") if opts.get("flatten") is not None else 0.5)
@@ -179,7 +288,10 @@ class SpokenChantBackend(VocalBackend):
         rng = np.random.default_rng(int(opts.get("seed") or 7))
         shanty = ctx.shanty
         spb = 60.0 / shanty.bpm
-        log(f"Chanting in speaking voices: lead {lead}, crew {', '.join(crew)}")
+        if matched and len(matched["lead"]) > 1 and not opts.get("lead_voice"):
+            log(f"Chanting in speaking voices: leads {', '.join(f'{v} for the {k}' for k, v in matched['lead'].items())}, crew {', '.join(crew)}")
+        else:
+            log(f"Chanting in speaking voices: lead {lead}, crew {', '.join(crew)}")
 
         by_phrase: dict[int, list] = {}
         for n in sorted(shanty.melody, key=lambda n: n.beat):
@@ -204,6 +316,7 @@ class SpokenChantBackend(VocalBackend):
             buf[a:b, 0] += wav[: b - a] * g * left
             buf[a:b, 1] += wav[: b - a] * g * right
 
+        caller = lead
         for k, (idx, notes) in enumerate(lines):
             ph = roles.get(idx)
             role = ph.role if ph else "call"
@@ -217,22 +330,33 @@ class SpokenChantBackend(VocalBackend):
             if not words:
                 continue
             end = (notes[-1].beat + notes[-1].length) * spb
+            if role != "response":
+                caller = lead_for(ph)
             people: list[tuple[str, float]] = []  # voice, pan
             if role != "response":
-                people.append((lead, 0.0))
+                people.append((caller, 0.0))
             else:
                 for c, v in enumerate(crew):
                     pan = float(np.clip((c - (len(crew) - 1) / 2) / max(1, len(crew) / 2), -0.8, 0.8))
                     people.append((v, pan))
                 if not refrain:
-                    people.append((lead, 0.0))
+                    people.append((caller, 0.0))
             n_people = len(people)
+            # the line's timing: the caller (or the crew together) a little
+            # off the grid, each of the crew a touch off the others
+            group = loosen(rng, len(words), loose)
+            fill = np.clip(rng.normal(0.85, 0.06 * min(loose, 2.0), len(words)), 0.7, 0.97) if loose > 0 else None
+            if fill is not None:
+                fill[-1] = 1.0  # the last word of a line is drawn out
             for v, pan in people:
-                spare = ("af_heart", "af_bella") if v[1:2] == "f" else ("am_adam", "am_eric")
-                other = NEIGHBOUR.get(v, spare[0] if v != spare[0] else spare[1])
+                other = neighbour(v)
+                own = group + (loosen(rng, len(words), 0.4 * loose) if n_people > 1 else 0.0)
+                said = list(np.asarray(onsets) + own)
+                for i in range(1, len(said)):  # keep each word after the one before
+                    said[i] = max(said[i], said[i - 1] + 0.06)
                 takes = [(v, -SPREAD, 0.0), (f"{v}+{v}+{v}+{other}", SPREAD, 0.012)]
                 for voice, side, jit in takes:
-                    wav, start = line.say(words, onsets, end, voice, rng, flatten, shift, jitter=jit, home_hz=home_hz)
+                    wav, start = line.say(words, said, end, voice, rng, flatten, shift, jitter=jit, home_hz=home_of(v), fill=fill)
                     rms = float(np.sqrt(np.mean(wav[np.abs(wav) > 0.01] ** 2))) if np.any(np.abs(wav) > 0.01) else 0.0
                     wav = wav * (0.1 / rms if rms > 1e-6 else 1.0)
                     g = np.sqrt(2) / np.sqrt(n_people * 2) * (1.0 if n_people == 1 else n_people**0.12)

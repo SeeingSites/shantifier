@@ -333,11 +333,50 @@ def test_wordy_lines_may_take_a_sixteenth_a_syllable():
     assert end(fast) <= 2.0 + 1e-6
 
 
-def test_the_chant_is_women_by_default_and_men_on_request():
+def test_the_chant_matches_the_singers_by_default_or_women_or_men_on_request():
     from shantifier.cli import build_parser
-    from shantifier.vocals.speakchant import DEFAULT_VOICES, VOICE_SETS
+    from shantifier.vocals.speakchant import VOICE_SETS
 
-    assert DEFAULT_VOICES == "women" and VOICE_SETS["women"]["lead"].startswith(("af_", "bf_"))
+    assert VOICE_SETS["women"]["lead"].startswith(("af_", "bf_"))
     assert all(v[1] == "m" for v in [VOICE_SETS["men"]["lead"], *VOICE_SETS["men"]["crew"]])
-    assert build_parser().parse_args(["x.wav"]).voices == "women"
+    assert build_parser().parse_args(["x.wav"]).voices == "auto"
     assert build_parser().parse_args(["x.wav", "--voices", "men"]).voices == "men"
+
+
+def test_a_duet_gets_a_man_and_a_woman_each_in_their_range():
+    from shantifier.vocals.speakchant import PALETTE, cast, speaking_pitch
+
+    low_man = [{"hz": 110.0, "female": 0.02, "voice": "male"}] * 6
+    assert cast(low_man)["lead"] == {"male": "am_onyx"}
+    assert all(c in PALETTE["male"] for c in cast(low_man)["crew"])
+    duet = [{"hz": 225.0, "female": 0.01, "voice": "male"}] * 6 + [{"hz": 520.0, "female": 0.95, "voice": "female"}] * 3
+    c = cast(duet)
+    assert c["main"] == "male" and c["by_line"][7] == "female"
+    assert c["lead"]["male"] in PALETTE["male"] and c["lead"]["female"] in PALETTE["female"]
+    # a higher singer gets a higher voice
+    assert PALETTE["male"][c["lead"]["male"]] > PALETTE["male"]["am_onyx"]
+    assert sum(v in PALETTE["female"] for v in c["crew"]) == 1 and len(c["crew"]) == 3
+    assert speaking_pitch(100, "male") == 90 and abs(speaking_pitch(700, "female") - 221) < 1e-6
+    assert cast([]) is None
+
+
+def test_a_few_stray_lines_go_with_the_main_singer():
+    from shantifier.singers import LineSinger, smooth
+
+    lines = [LineSinger(250.0, 0.02, "male") for _ in range(9)] + [LineSinger(275.0, 0.88, "female")]
+    smooth(lines, [3.0] * 10)
+    assert all(s.voice == "male" for s in lines)
+    duet = [LineSinger(220.0, 0.01, "male") for _ in range(6)] + [LineSinger(520.0, 0.95, "female") for _ in range(3)]
+    smooth(duet, [3.0] * 9)
+    assert [s.voice for s in duet].count("female") == 3
+
+
+def test_the_words_drift_a_little_off_the_beat():
+    import numpy as np
+
+    from shantifier.vocals.speakchant import loosen
+
+    rng = np.random.default_rng(1)
+    assert not loosen(rng, 8, 0.0).any()
+    off = np.concatenate([loosen(rng, 8, 1.0) for _ in range(50)])
+    assert off.std() > 0.01 and np.abs(off).max() <= 0.06
