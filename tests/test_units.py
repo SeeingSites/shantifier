@@ -380,3 +380,32 @@ def test_the_words_drift_a_little_off_the_beat():
     assert not loosen(rng, 8, 0.0).any()
     off = np.concatenate([loosen(rng, 8, 1.0) for _ in range(50)])
     assert off.std() > 0.01 and np.abs(off).max() <= 0.06
+
+
+def test_the_chant_keeps_the_songs_tempo_and_bars_on_one_steady_pulse():
+    from shantifier.chant import build_chant
+    from shantifier.transform import TransformOptions
+    from shantifier.types import Analysis, LyricLine, Word
+
+    def line(text, start, end):
+        ws = text.split()
+        step = (end - start) / len(ws)
+        return LyricLine(text, start, end, [Word(w, start + i * step, start + (i + 1) * step) for i, w in enumerate(ws)])
+
+    beats = [0.6 * k for k in range(60)]  # 100 BPM, downbeat on the first beat
+    a = Analysis(44100, 36.0, 100.0, beats, 0, 9, False, 0.5, 0.0, [], [], 4)
+    lines = [
+        line("way hey and up she rises", 2.45, 4.6),  # about bar 2 (beat 4.08)
+        line("early in the morning", 7.3, 9.0),  # about bar 4, beat 0.17
+        line("what shall we do with the drunken sailor", 12.0, 14.5),  # bar 6
+    ]
+    s = build_chant(a, lines, TransformOptions())
+    assert s.bpm == 100.0 and s.beats_per_bar == 4 and s.cadenced
+    starts = [p.start_beat for p in s.phrases]
+    # each line on a bar or half bar, the same distance apart as in the song
+    assert all(b % 2 == 0 for b in starts)
+    assert [round((b - starts[0]) / 4) for b in starts] == [0, 2, 4]
+    # one steady pulse: every syllable but each line's last a slot apart
+    gaps = {round(b.beat - a_.beat, 3) for a_, b in zip(s.melody, s.melody[1:]) if a_.phrase == b.phrase}
+    assert len(gaps) == 1
+    assert [n.word for n in s.melody if n.word][:3] == ["way", "hey", "and"]

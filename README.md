@@ -219,7 +219,7 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
          [--band stomp|halyard|forebitter|capstan|jig|waltz] [--style auto|6/8|4/4] [--mode auto|dorian|aeolian|mixolydian|keep] [--tempo BPM]
          [--vocals auto|speak|soulx|kokoro|none|diffsinger|retime|command|module:Class] [--vocal-cmd TEMPLATE] [--vocal-gain DB] [--reverb 1]
          [--delivery chant|spoken|sung] [--instruments]
-         [--voices auto|women|men] [--looseness 1] [--lead-voice af_kore] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
+         [--voices auto|women|men] [--layout auto|bars|form] [--looseness 1] [--lead-voice af_kore] [--grit 0.6] [--crew-size N] [--voice-center MIDI] [--no-voice-download]
          [--voicebank DIR] [--vocoder DIR] [--voice-depth 0.8] [--ds-steps 20]
          [--stems-dir DIR] [--lyrics-file FILE.lrc|.txt] [--no-lyrics]
          [--whisper-model large-v3-turbo] [--language en] [--demucs-model htdemucs]
@@ -309,7 +309,20 @@ together, each a touch off the others. `--looseness 0` puts every word back
 on its beat, `--looseness 2` doubles the drift.
 `--lead-voice`, `--crew-size` and `--reverb` work as elsewhere.
 
-A wordy song (rap) is laid out tighter: a syllable may take a sixteenth
+The chant keeps the original's tempo and its bar lines (`--layout bars`, the
+default unless `--style` or `--band` is given). Every lyric line starts in the bar where it was sung, to the
+nearest half bar, so the song's sections stay where they were and it runs
+about as long as the original. What changes is how the words sit in the
+bar: rather than follow the singer's melody, swing and pushes, each line's
+syllables go on one even pulse for the whole song, a syllable about every
+quarter second (an eighth note at most tempos), the last word drawn out to
+the bar line, the way a shantyman calls a line. A line that wouldn't fit
+before the next one comes in goes at twice the pace. Melody and harmony
+aren't used. The lines the song repeats go to the whole crew; a song that
+repeats nothing has the crew join on the last line of every four.
+
+`--layout form` instead re-lays the lines in shanty form, along the song's
+own tune, with the crew answering between them. There a wordy song (rap) is laid out tighter: a syllable may take a sixteenth
 where that is still sayable, lines may come straight back in on the next
 beat, and the crew answers after four bars of calls rather than every two
 lines, so the shanty doesn't run two or three times the song's length.

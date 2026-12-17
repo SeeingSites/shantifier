@@ -298,8 +298,9 @@ class SpokenChantBackend(VocalBackend):
             by_phrase.setdefault(n.phrase, []).append(n)
         roles = {p.index: p for p in shanty.phrases}
         lines = sorted(by_phrase.items(), key=lambda kv: kv[1][0].beat)
-        even = steady_cadence([ns for _, ns in lines], int(getattr(shanty, "subdivision", 2) or 2))
-        lines = [(i, [replace(n, beat=b, length=ln) for n, (b, ln) in zip(ns, ev)]) for (i, ns), ev in zip(lines, even)]
+        if not getattr(shanty, "cadenced", False):
+            even = steady_cadence([ns for _, ns in lines], int(getattr(shanty, "subdivision", 2) or 2))
+            lines = [(i, [replace(n, beat=b, length=ln) for n, (b, ln) in zip(ns, ev)]) for (i, ns), ev in zip(lines, even)]
 
         total = int((ctx.total_seconds + 1.0) * SR)
         out = np.zeros((total, 2), dtype=np.float32)

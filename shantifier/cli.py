@@ -32,6 +32,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="meter: auto (whatever suits the band), swinging 6/8 or marching 4/4",
     )
     g.add_argument(
+        "--layout",
+        choices=["auto", "bars", "form"],
+        default="auto",
+        help="where the words go: bars keeps the original's tempo and bars and lays the words on a steady shanty "
+        "cadence (spoken voices); form re-lays the lines in shanty form along the song's tune; auto (default) is "
+        "bars unless --style or --band is given",
+    )
+    g.add_argument(
         "--band",
         choices=list(BANDS),
         default=None,
@@ -127,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         no_lyrics=args.no_lyrics,
         whisper_model=args.whisper_model,
         language=args.language,
-        transform=TransformOptions(style=args.style, band=args.band, mode=args.mode, bpm=args.tempo),
+        transform=TransformOptions(style=args.style, band=args.band, mode=args.mode, bpm=args.tempo, layout=args.layout),
         vocals=args.vocals,
         fetch_voice=not args.no_voice_download,
         vocal_cmd=args.vocal_cmd,

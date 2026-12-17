@@ -63,6 +63,14 @@ class TransformOptions:
     # Off for backends that re-time the original singer, which need the
     # original timeline.
     shanty_form: bool = True
+    # "bars": keep the original's tempo and bars and lay the words on a shanty
+    # cadence (chant.py; spoken voices only). "form": the shanty form above,
+    # following the song's own tune. "auto": bars, unless a style or a band
+    # was asked for (those shape the tune).
+    layout: str = "auto"
+
+    def keeps_bars(self) -> bool:
+        return self.layout == "bars" or (self.layout == "auto" and self.style == "auto" and not self.band)
 
 
 def resolve_mode(mode: str, is_major: bool, notes: list[Note] | None = None, tonic: int = 0) -> str:

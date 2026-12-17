@@ -129,7 +129,12 @@ def run_pipeline(opts: PipelineOptions) -> Path:
     # 5. Shanty plan (re-timing the original singer needs the original timeline)
     if opts.vocals == "retime" and opts.transform.shanty_form:
         opts.transform = replace(opts.transform, shanty_form=False)
-    shanty = build_shanty(analysis, lines, opts.transform)
+    if opts.transform.keeps_bars() and lines and opts.vocals in ("auto", "speak"):
+        from .chant import build_chant
+
+        shanty = build_chant(analysis, lines, opts.transform)
+    else:
+        shanty = build_shanty(analysis, lines, opts.transform)
     (work / "shanty.json").write_text(json.dumps(asdict(shanty), indent=1))
     spb = 60.0 / shanty.bpm
     log(
