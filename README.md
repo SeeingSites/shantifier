@@ -243,6 +243,35 @@ shantify SOURCE [-o OUT.wav] [--start S] [--duration S]
   `shanty.json` (the full plan), `band.mid`, `melody.mid`, `notes.json`,
   `band.wav`, `crew_percussion.wav`, `crew_claps.wav`, `vocals_shanty.wav`.
 
+### Comparing the versions
+
+Every way Shantifier has made a shanty is still there, so one song can be
+rendered each way and listened to side by side. The stems and lyrics are
+cached in the work folder, so after the first run each version only redoes
+the plan and the voices. Give each its own output name:
+
+```
+SONG=song.mp3
+# 1. Words on the song's own tempo and bars, a steady shanty pulse, voices matched to the singers (the default)
+shantify $SONG -o 1-bars.wav
+# 2. The lines re-laid in shanty form along the song's tune, the crew answering between them
+shantify $SONG -o 2-form.wav --layout form
+# 3. As 2, but women's voices for every line and words dead on the beat
+shantify $SONG -o 3-form-women.wav --layout form --voices women --looseness 0
+# 4. As 2, men's voices for every line
+shantify $SONG -o 4-form-men.wav --layout form --voices men
+# 5. The Kokoro crew singing the tune rather than speaking it
+shantify $SONG -o 5-sung-kokoro.wav --vocals kokoro
+# 6. The SoulX-Singer model as a chant (after shantify-voice install soulx); --delivery spoken or sung for the others
+shantify $SONG -o 6-soulx.wav --vocals soulx
+# 7. With the full shanty band instead of drums only (works with any of the above)
+shantify $SONG -o 7-band.wav --instruments
+```
+
+`--voices women|men`, `--looseness 0|1|2` and `--band`/`--style` combine
+with any of these; `--band` or `--style` on its own also picks the shanty
+form, since those shape the tune.
+
 ## Vocals
 
 The singing stage is pluggable. Everything here runs locally, with no

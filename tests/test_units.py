@@ -409,3 +409,14 @@ def test_the_chant_keeps_the_songs_tempo_and_bars_on_one_steady_pulse():
     gaps = {round(b.beat - a_.beat, 3) for a_, b in zip(s.melody, s.melody[1:]) if a_.phrase == b.phrase}
     assert len(gaps) == 1
     assert [n.word for n in s.melody if n.word][:3] == ["way", "hey", "and"]
+
+
+def test_every_layout_can_still_be_picked():
+    from shantifier.cli import build_parser
+    from shantifier.transform import TransformOptions
+
+    assert TransformOptions().keeps_bars()
+    assert not TransformOptions(layout="form").keeps_bars()
+    assert not TransformOptions(style="6/8").keeps_bars() and not TransformOptions(band="jig").keeps_bars()
+    assert TransformOptions(style="6/8", layout="bars").keeps_bars()
+    assert build_parser().parse_args(["x.wav", "--layout", "form"]).layout == "form"
