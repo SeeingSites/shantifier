@@ -1,5 +1,6 @@
 import json
 
+import pretty_midi
 import soundfile as sf
 from conftest import needs_fluidsynth, needs_rubberband
 
@@ -72,9 +73,15 @@ def test_stomp_style(demo_song, tmp_path):
 @needs_rubberband
 def test_retime_backend_keeps_the_singer(demo_song, tmp_path):
     out = _run(demo_song, tmp_path, vocals="retime", instruments=True)
-    voc, sr = sf.read(tmp_path / "work" / demo_song.name / "vocals_shanty.wav")
-    band, _ = sf.read(tmp_path / "work" / demo_song.name / "band.wav")
-    assert abs(len(voc) - len(band)) / sr < 3.0
+    work = tmp_path / "work" / demo_song.name
+    voc, sr = sf.read(work / "vocals_shanty.wav")
+    plan = json.loads((work / "shanty.json").read_text())
+    song_seconds = plan["total_beats"] * 60 / plan["bpm"]
+    # Measure the band by its notes: band.wav also holds FluidSynth's ring-out
+    # and reverb tail, which runs several seconds past the last note.
+    band_end = pretty_midi.PrettyMIDI(str(work / "band.mid")).get_end_time()
+    assert abs(band_end - song_seconds) < 3.0
+    assert abs(len(voc) / sr - song_seconds) < 3.0
     assert abs(voc).max() > 0.05
     assert out.exists()
 
